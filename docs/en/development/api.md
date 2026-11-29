@@ -305,9 +305,10 @@ no group currently selects; `group_id` narrows the list to one group's members
 identifiers the group members use, so a node keeps its ID across reloads as long
 as its share link is unchanged.
 
-`limit` is 1–1000 (default 100). `cursor` is opaque and bound to one generation:
-reusing a cursor after a reload answers `410 snapshot_expired`, which means
-"start the walk again". `next_cursor` is `null` on the last page.
+`limit` is 1–1000 (default 100). `cursor` is opaque and bound to one generation
+of one engine instance: reusing a cursor after a reload or a restart answers
+`410 snapshot_expired`, which means "start the walk again". `next_cursor` is
+`null` on the last page.
 
 Two subscriptions that carry the same share link are one node — the ID is
 derived from the link — so the list reports it once and merges its memberships
@@ -340,6 +341,15 @@ evaluated rule (a routing trace, for example) must map indices separately. The
 resource never paginates: `max_rules` is the routing dictionary capacity
 (1<<20), so the complete dictionary always fits in one response and there is no
 `410 snapshot_expired` for it.
+
+The routing and DNS rule dictionaries report `source` for rules and explicit
+fallbacks from visible files: `file` is the `ConfigSource.path` of
+`GET /api/v1/config`, `source_id` names that source and `line` is one-based.
+`expression` is the statement as written, and `outbound` is the outbound without
+its `must` flag. An implicit fallback has no source. The dictionaries, the
+configuration and `runtime.generation.active_id` share one `generation_id`; read
+them from the same generation before editing, then submit the updated source with
+its ETag in the `If-Match` header.
 
 `GET /api/v1/providers` groups the node inventory by subscription tag. The node
 section and untagged subscriptions form the editable `inline` provider

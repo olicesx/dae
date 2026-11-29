@@ -172,6 +172,13 @@ func (m *Merger) parseEntry(entry string, b []byte) error {
 	}
 	m.entryToSectionMap[entry] = m.convertSectionsToMap(entrySections)
 	for _, sec := range entrySections {
+		if sec.Name == "routing" || sec.Name == "dns" {
+			// Resolve now: the working directory may change before a reader
+			// maps an origin back to its file.
+			if abs, err := filepath.Abs(entry); err == nil {
+				setItemSourceFiles(sec, abs)
+			}
+		}
 		m.origins[sec.Name] = append(m.origins[sec.Name], SectionOrigin{
 			File:      entry,
 			StartLine: sec.StartLine,
@@ -179,6 +186,16 @@ func (m *Merger) parseEntry(entry string, b []byte) error {
 		})
 	}
 	return nil
+}
+
+func setItemSourceFiles(section *config_parser.Section, entry string) {
+	for _, item := range section.Items {
+		if child, ok := item.Value.(*config_parser.Section); ok {
+			setItemSourceFiles(child, entry)
+		} else if item.Source.Line > 0 {
+			item.Source.File = entry
+		}
+	}
 }
 
 func (m *Merger) unsqueezeEntries(patternEntries []string) (unsqueezed []string, err error) {

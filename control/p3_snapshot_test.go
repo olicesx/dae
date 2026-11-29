@@ -30,8 +30,8 @@ func TestSnapshotConfiguredRules(t *testing.T) {
 	if rules[0].Expression != "pname(curl) -> proxy" || rules[0].Outbound != "proxy" {
 		t.Fatalf("rule = %#v", rules[0])
 	}
-	if fallback != "direct" {
-		t.Fatalf("fallback = %q", fallback)
+	if fallback.Outbound != "direct" || fallback.Name != "direct" || fallback.Must {
+		t.Fatalf("fallback = %#v", fallback)
 	}
 }
 

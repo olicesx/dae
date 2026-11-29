@@ -8,19 +8,49 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/daeuniverse/dae/component/nativeapi"
+	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
+	"github.com/daeuniverse/dae/pkg/config_parser"
+	"github.com/sirupsen/logrus"
 )
 
 func (p *nativeAPIProvider) activeControlPlane() (*control.ControlPlane, error) {
+	active, err := p.activeRuntimeGeneration()
+	if err != nil {
+		return nil, err
+	}
+	return active.controlPlane, nil
+}
+
+func (p *nativeAPIProvider) activeRuntimeGeneration() (*runtimeGeneration, error) {
 	active := p.supervisor.activeSnapshot()
 	if active == nil || active.controlPlane == nil {
 		return nil, fmt.Errorf("no active runtime generation")
 	}
-	return active.controlPlane, nil
+	return active, nil
+}
+
+// ruleSource maps a recorded origin onto a configuration source a client may
+// open. The listener file, which carries the API secret, has none of its own.
+func (e *configEditor) ruleSource(origin config_parser.SourceLocation) *nativeapi.RuleSource {
+	abs := origin.File
+	if e == nil || abs == "" || origin.Line <= 0 || !filepath.IsAbs(abs) {
+		return nil
+	}
+	if abs != e.mainPath && filepath.Base(abs) == hiddenConfigSourceName {
+		return nil
+	}
+	rel, err := filepath.Rel(e.baseDir, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	return &nativeapi.RuleSource{File: filepath.ToSlash(rel), SourceID: sourceIDFor(rel), Line: uint64(origin.Line)}
 }
 
 func nativeAPIUInt64(value uint64) *string {
@@ -40,38 +70,67 @@ func (p *nativeAPIProvider) RoutingRules(ctx context.Context) (nativeapi.RuleLis
 	if err := ctx.Err(); err != nil {
 		return nativeapi.RuleList{}, err
 	}
-	plane, err := p.activeControlPlane()
+	active, err := p.activeRuntimeGeneration()
 	if err != nil {
 		return nativeapi.RuleList{}, err
 	}
-	snapshot := plane.SnapshotRoutingRules()
+	return p.routingRuleList(active.controlPlane.SnapshotRoutingRules(), active.conf.RuleOrigins().Routing), nil
+}
+
+// ruleSources locates listed rules in their configuration. The accepted
+// configuration records one origin per rule in list order; when the counts
+// differ the dictionary cannot be mapped onto the files and no rule is located.
+func ruleSources(e *configEditor, origins []config_parser.SourceLocation, count int, dictionary string) []*nativeapi.RuleSource {
+	sources := make([]*nativeapi.RuleSource, count)
+	if len(origins) != count {
+		if len(origins) > 0 || count > 0 {
+			logrus.Warnf("Native API: the %s dictionary lists %d rules but the accepted configuration records %d origins; rule sources are omitted", dictionary, count, len(origins))
+		}
+		return sources
+	}
+	for index, origin := range origins {
+		sources[index] = e.ruleSource(origin)
+	}
+	return sources
+}
+
+func (p *nativeAPIProvider) routingRuleList(snapshot control.RoutingRulesSnapshot, origins config.RuleListOrigins) nativeapi.RuleList {
+	fallbackSource := p.config.ruleSource(origins.Fallback)
+	fallbackExpression := "fallback: " + snapshot.FallbackName
+	if snapshot.FallbackMust {
+		fallbackExpression += "(must)"
+	}
+	// A written fallback shows the statement as written; a default one has none.
+	if fallbackSource != nil && origins.Fallback.Text != "" {
+		fallbackExpression = origins.Fallback.Text
+	}
 	list := nativeapi.RuleList{
 		GenerationID: snapshot.GenerationID,
 		Rules:        make([]nativeapi.RoutingRule, 0, len(snapshot.Rules)+1),
-		Fallback:     nativeapi.RuleFallback{Outbound: snapshot.FallbackOutbound, Source: nil},
+		Fallback:     nativeapi.RuleFallback{Outbound: snapshot.FallbackName, Source: fallbackSource},
 	}
+	sources := ruleSources(p.config, origins.Rules, len(snapshot.Rules), "routing")
 	for index, rule := range snapshot.Rules {
 		list.Rules = append(list.Rules, nativeapi.RoutingRule{
 			RuleID:     "traffic:" + strconv.Itoa(index),
 			Index:      uint64(index),
 			Expression: rule.Expression,
-			Outbound:   rule.Outbound,
+			Outbound:   rule.OutboundName,
 			Must:       rule.Must,
-			Source:     nil,
+			Source:     sources[index],
 			Kind:       "rule",
 		})
 	}
-	fallbackIndex := len(list.Rules)
 	list.Rules = append(list.Rules, nativeapi.RoutingRule{
 		RuleID:     "traffic:fallback",
-		Index:      uint64(fallbackIndex),
-		Expression: "fallback: " + snapshot.FallbackOutbound,
-		Outbound:   snapshot.FallbackOutbound,
-		Must:       false,
-		Source:     nil,
+		Index:      uint64(len(list.Rules)),
+		Expression: fallbackExpression,
+		Outbound:   snapshot.FallbackName,
+		Must:       snapshot.FallbackMust,
+		Source:     fallbackSource,
 		Kind:       "fallback",
 	})
-	return list, nil
+	return list
 }
 
 // RuntimeOutbounds projects the process-level per-outbound counters.

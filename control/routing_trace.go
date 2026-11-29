@@ -413,7 +413,7 @@ func (c *ControlPlane) TraceRouting(ctx context.Context, input RoutingTraceInput
 	if c == nil || c.routingTraceMatcher == nil {
 		return RoutingTraceEvaluation{}, fmt.Errorf("routing trace snapshot is unavailable")
 	}
-	return c.routingTraceMatcher.TraceRouting(ctx, input, c.routingRules, c.routingFallback)
+	return c.routingTraceMatcher.TraceRouting(ctx, input, c.routingRules, c.routingFallback.Outbound)
 }
 
 func (c *ControlPlane) RoutingTraceAvailable() bool {

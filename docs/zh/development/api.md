@@ -228,9 +228,9 @@ key 最优成员的 `delta_to_best_ms`。`rank` 是瞬时排名，而组的选�
 `group_id` 可把列表限制到某个组的成员（未知组返回 `404 resource_not_found`）。ID 与组成员
 使用同一套稳定的 `n_` 标识，只要节点的分享链接不变，跨 reload 保持稳定。
 
-`limit` 为 1–1000（默认 100）。`cursor` 不透明且绑定到某一个 generation：reload 之后复用
-旧 cursor 返回 `410 snapshot_expired`，表示需要重新从头遍历。最后一页的
-`next_cursor` 为 `null`。
+`limit` 为 1–1000（默认 100）。`cursor` 不透明且绑定到某一个实例的某一个 generation：
+reload 或重启之后复用旧 cursor 返回 `410 snapshot_expired`，表示需要重新从头遍历。
+最后一页的 `next_cursor` 为 `null`。
 
 两个订阅携带同一个分享链接时是同一个节点（ID 由链接派生），因此列表只报告一次，
 并把组成员关系与健康观测合并；组同样把它当作一个成员。
@@ -255,6 +255,12 @@ key 最优成员的 `delta_to_best_ms`。`rank` 是瞬时排名，而组的选�
 拿到求值顺序规则的消费者（例如 routing trace）必须自行建立下标映射。该资源不分页：
 `max_rules` 就是路由字典容量（1<<20），因此整个字典一定一次返回，也没有
 `410 snapshot_expired`。
+
+路由与 DNS 规则字典会为可见文件中写明的规则和 fallback 返回 `source`：`file` 与
+`GET /api/v1/config` 的 `ConfigSource.path` 一致，`source_id` 指向该源文件，行号从 1 开始。
+`expression` 是配置里写明的语句原文，`outbound` 是不含 `must` 标志的出站名。隐式 fallback
+没有来源。规则字典、配置与 `runtime.generation.active_id` 使用同一个 `generation_id`；编辑前应
+确认它们来自同一世代，再将源文件的 ETag 放在 `If-Match` 请求头中提交更新。
 
 `GET /api/v1/providers` 按订阅 tag 归并节点。`node` 段与无 tag 的订阅合并为可编辑的
 `inline` provider（`p_inline`），其他 tag 为 `p_` 加 tag 哈希，因此只要 tag 不变，

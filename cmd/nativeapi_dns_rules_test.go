@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/daeuniverse/dae/component/nativeapi"
+	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
 )
 
@@ -51,7 +52,7 @@ func TestNativeDnsRulesProjectConfiguredForm(t *testing.T) {
 		{Expression: "qtype(aaaa) -> reject", Action: "reject"},
 	}
 	fallback := control.DnsRuleSnapshot{Expression: "fallback: googledns", Action: "googledns"}
-	projected := nativeDnsRules("request", rules, fallback)
+	projected := (*configEditor)(nil).nativeDnsRules("request", rules, fallback, config.RuleListOrigins{})
 	if len(projected) != 3 {
 		t.Fatalf("len = %d, want 2 rules and 1 fallback", len(projected))
 	}

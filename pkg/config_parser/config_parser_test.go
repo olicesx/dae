@@ -7,6 +7,26 @@ package config_parser
 
 import "testing"
 
+func TestParseRetainsStatementText(t *testing.T) {
+	sections, err := Parse("routing {\n  dip(192.168.4.0/24, \"ff00::/8\") -> direct\n  fallback: direct\n}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := sections[0].Items
+	// Display keeps the statement as written, quotes included, instead of the
+	// rendering of the parsed rule.
+	const written = `dip(192.168.4.0/24, "ff00::/8") -> direct`
+	if got := items[0].Value.(*RoutingRule).DisplayString(); got != written {
+		t.Fatalf("display expression = %q, want %q", got, written)
+	}
+	if items[0].Source.Line != 2 || items[1].Source.Line != 3 {
+		t.Fatalf("rule and fallback source lines = %d, %d", items[0].Source.Line, items[1].Source.Line)
+	}
+	if got := items[1].Source.Text; got != "fallback: direct" {
+		t.Fatalf("fallback statement = %q", got)
+	}
+}
+
 func TestParse(t *testing.T) {
 	sections, err := Parse(`
 # gugu

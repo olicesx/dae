@@ -48,11 +48,11 @@ func renderDnsRuleList(rules []*config_parser.RoutingRule) []DnsRuleSnapshot {
 			continue
 		}
 		snapshot := DnsRuleSnapshot{
-			Expression: rule.String(false, false, false),
+			Expression: rule.DisplayString(),
 			Action:     rule.Outbound.Name,
 		}
 		if len(rule.Outbound.Params) > 0 {
-			snapshot.Upstream = rule.Outbound.Params[0].String(false, true)
+			snapshot.Upstream = rule.Outbound.Params[0].Val
 		}
 		result = append(result, snapshot)
 	}
@@ -69,7 +69,7 @@ func renderDnsFunction(value config.FunctionOrString) DnsRuleSnapshot {
 		Action:     function.Name,
 	}
 	if len(function.Params) > 0 {
-		snapshot.Upstream = function.Params[0].String(false, true)
+		snapshot.Upstream = function.Params[0].Val
 	}
 	return snapshot
 }

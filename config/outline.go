@@ -66,6 +66,9 @@ type outlineExporter struct {
 
 func (e *outlineExporter) exportStruct(t reflect.Type, descSource Desc, inheritSource bool) (outlines []*OutlineElem) {
 	for section := range t.Fields() {
+		if !section.IsExported() {
+			continue
+		}
 		// Parse desc.
 		var desc string
 		if descSource != nil {

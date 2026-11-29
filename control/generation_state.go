@@ -16,7 +16,7 @@ import (
 type controlPlaneGenerationState struct {
 	outbounds           []*outbound.DialerGroup
 	routingRules        []RoutingRuleSnapshot
-	routingFallback     string
+	routingFallback     fallbackSelector
 	routingGeneration   string
 	dnsRules            DnsRulesSnapshot
 	referencedOutbounds map[string]struct{}

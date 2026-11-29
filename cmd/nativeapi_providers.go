@@ -224,6 +224,7 @@ func (p *nativeAPIProvider) ListProviders(ctx context.Context, limit int, cursor
 	if err != nil {
 		return nativeapi.ProviderList{}, err
 	}
+	scope := p.inventoryScope(active.generation.id)
 	providers, err := p.providers(active)
 	if err != nil {
 		return nativeapi.ProviderList{}, err
@@ -231,7 +232,7 @@ func (p *nativeAPIProvider) ListProviders(ctx context.Context, limit int, cursor
 	offset := 0
 	if cursor != "" {
 		decoded, ok := decodeNodeCursor(cursor)
-		if !ok || decoded.generation != active.generation.id || decoded.offset > len(providers) {
+		if !ok || decoded.generation != scope || decoded.offset > len(providers) {
 			return nativeapi.ProviderList{}, nativeapi.NewAPIError(410, "snapshot_expired", "cursor does not belong to the current provider snapshot")
 		}
 		offset = decoded.offset
@@ -242,7 +243,7 @@ func (p *nativeAPIProvider) ListProviders(ctx context.Context, limit int, cursor
 	}
 	page := nativeapi.ProviderList{Providers: providers[offset:end]}
 	if end < len(providers) {
-		next := encodeNodeCursor(nodeCursor{generation: active.generation.id, offset: end})
+		next := encodeNodeCursor(nodeCursor{generation: scope, offset: end})
 		page.NextCursor = &next
 	}
 	return page, nil

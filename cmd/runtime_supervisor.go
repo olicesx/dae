@@ -43,15 +43,21 @@ type runtimeGeneration struct {
 	cleanupErr  error
 }
 
-// newRuntimeGeneration builds a generation with a fresh runtime identity.
+// newRuntimeGeneration builds a generation of a control plane. Its identity is
+// the routing generation, so that native config, rule dictionaries, trace and
+// flow evidence name one generation the same way.
 func newRuntimeGeneration(controlPlane *control.ControlPlane, listener *control.Listener, cancel context.CancelFunc, conf *config.Config) *runtimeGeneration {
 	g := &runtimeGeneration{
 		controlPlane: controlPlane,
 		listener:     listener,
 		cancel:       cancel,
 		conf:         conf,
-		id:           newGenerationID(),
+		id:           controlPlane.RoutingGenerationID(),
 		activatedAt:  time.Now(),
+	}
+	if g.id == "" {
+		// Without a control plane there is no routing generation to name.
+		g.id = newGenerationID()
 	}
 	if conf != nil {
 		g.configRevision = conf.Revision()

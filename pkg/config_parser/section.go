@@ -53,9 +53,19 @@ func NewSectionItem(section *Section) *Item {
 	}
 }
 
+// SourceLocation identifies an item in its config source.
+type SourceLocation struct {
+	File string
+	// Line is the one-based line of the item's first token.
+	Line int
+	// Text is the item's statement as written, from its first token to its last.
+	Text string
+}
+
 type Item struct {
-	Type  ItemType
-	Value any
+	Type   ItemType
+	Value  any
+	Source SourceLocation
 }
 
 func (i *Item) String(compact bool, quoteVal bool) string {
@@ -225,6 +235,18 @@ func (p *paramAndFunctions) String(compact bool, quoteVal bool) string {
 type RoutingRule struct {
 	AndFunctions []*Function
 	Outbound     Function
+	// SourceText is the rule's statement as written, empty when the rule was
+	// built in code rather than parsed.
+	SourceText string `json:"-"`
+}
+
+// DisplayString renders the rule for display: the statement as written when
+// the parser retained it, otherwise the parsed rule.
+func (r *RoutingRule) DisplayString() string {
+	if r.SourceText != "" {
+		return r.SourceText
+	}
+	return r.String(false, false, false)
 }
 
 func (r *RoutingRule) String(replaceParamWithN bool, compact bool, quoteVal bool) string {

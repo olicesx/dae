@@ -256,10 +256,22 @@ func (w *Walker) parseRoutingRule(ctx dae_config.IRoutingRuleContext) *RoutingRu
 		w.ReportError(ctx, ErrorType_Unsupported, "unknown outboundExpr: "+ctx.GetText())
 		return nil
 	}
-	return &RoutingRule{
-		AndFunctions: andFunctions,
-		Outbound:     *outbound,
+	return &RoutingRule{AndFunctions: andFunctions, Outbound: *outbound, SourceText: w.statementText(ctx)}
+}
+
+// statementText returns a statement as written, from its first token to its
+// last. Whitespace and comments between the tokens stay; the indentation and
+// a trailing comment on the last line do not.
+func (w *Walker) statementText(ctx antlr.ParserRuleContext) string {
+	start, stop := ctx.GetStart(), ctx.GetStop()
+	if start == nil || stop == nil || stop.GetStop() < start.GetStart() {
+		return ""
 	}
+	input := w.parser.GetTokenStream().GetTokenSource().GetInputStream()
+	if input == nil {
+		return ""
+	}
+	return input.GetTextFromInterval(antlr.NewInterval(start.GetStart(), stop.GetStop()))
 }
 
 type routingRuleOrDeclarationOrLiteralOrExpressionListParser struct {
@@ -275,13 +287,18 @@ func (p *routingRuleOrDeclarationOrLiteralOrExpressionListParser) Parse(ctx dae_
 			if rule == nil {
 				return
 			}
-			p.Items = append(p.Items, NewRoutingRuleItem(rule))
+			item := NewRoutingRuleItem(rule)
+			item.Source.Line = elem.GetStart().GetLine()
+			p.Items = append(p.Items, item)
 		case dae_config.IDeclarationContext:
 			param := p.Walker.parseDeclaration(elem)
 			if param == nil {
 				return
 			}
-			p.Items = append(p.Items, NewParamItem(param))
+			item := NewParamItem(param)
+			item.Source.Line = elem.GetStart().GetLine()
+			item.Source.Text = p.Walker.statementText(elem)
+			p.Items = append(p.Items, item)
 		case *dae_config.LiteralContext:
 			p.Items = append(p.Items, NewParamItem(&Param{
 				Key: "",

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/daeuniverse/dae/component/nativeapi"
+	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
 	dnsmessage "github.com/miekg/dns"
 )
@@ -351,18 +352,21 @@ func (p *nativeAPIProvider) DnsRules(ctx context.Context) (nativeapi.DnsRuleList
 	if err := ctx.Err(); err != nil {
 		return nativeapi.DnsRuleList{}, err
 	}
-	plane, err := p.activeControlPlane()
+	active, err := p.activeRuntimeGeneration()
 	if err != nil {
 		return nativeapi.DnsRuleList{}, err
 	}
-	snapshot := plane.SnapshotDnsRules()
-	list := nativeapi.DnsRuleList{GenerationID: snapshot.GenerationID}
-	list.Request = nativeDnsRules("request", snapshot.Request, snapshot.RequestFallback)
-	list.Response = nativeDnsRules("response", snapshot.Response, snapshot.ResponseFallback)
-	return list, nil
+	snapshot := active.controlPlane.SnapshotDnsRules()
+	origins := active.conf.RuleOrigins()
+	return nativeapi.DnsRuleList{
+		GenerationID: snapshot.GenerationID,
+		Request:      p.config.nativeDnsRules("request", snapshot.Request, snapshot.RequestFallback, origins.DNSRequest),
+		Response:     p.config.nativeDnsRules("response", snapshot.Response, snapshot.ResponseFallback, origins.DNSResponse),
+	}, nil
 }
 
-func nativeDnsRules(kind string, rules []control.DnsRuleSnapshot, fallback control.DnsRuleSnapshot) []nativeapi.DnsRoutingRule {
+func (e *configEditor) nativeDnsRules(kind string, rules []control.DnsRuleSnapshot, fallback control.DnsRuleSnapshot, origins config.RuleListOrigins) []nativeapi.DnsRoutingRule {
+	sources := ruleSources(e, origins.Rules, len(rules), "dns "+kind)
 	result := make([]nativeapi.DnsRoutingRule, 0, len(rules)+1)
 	for index, rule := range rules {
 		action := nativeDnsAction(kind, rule.Action)
@@ -372,16 +376,24 @@ func nativeDnsRules(kind string, rules []control.DnsRuleSnapshot, fallback contr
 			Expression: rule.Expression,
 			Action:     action,
 			Upstream:   nativeDnsUpstreamOf(action, rule.Action, rule.Upstream),
+			Source:     sources[index],
 			Kind:       "rule",
 		})
 	}
 	fallbackAction := nativeDnsAction(kind, fallback.Action)
+	fallbackSource := e.ruleSource(origins.Fallback)
+	// A written fallback shows the statement as written; a default one has none.
+	fallbackExpression := fallback.Expression
+	if fallbackSource != nil && origins.Fallback.Text != "" {
+		fallbackExpression = origins.Fallback.Text
+	}
 	result = append(result, nativeapi.DnsRoutingRule{
 		RuleID:     "dns-" + kind + ":fallback",
 		Index:      uint64(len(result)),
-		Expression: fallback.Expression,
+		Expression: fallbackExpression,
 		Action:     fallbackAction,
 		Upstream:   nativeDnsUpstreamOf(fallbackAction, fallback.Action, fallback.Upstream),
+		Source:     fallbackSource,
 		Kind:       "fallback",
 	})
 	return result

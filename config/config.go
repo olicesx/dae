@@ -179,6 +179,8 @@ type Config struct {
 	Routing      Routing         `mapstructure:"routing" required:""`
 	Dns          Dns             `mapstructure:"dns" desc:"DnsDesc"`
 	Api          Api             `mapstructure:"api" desc:"ApiDesc"`
+
+	ruleOrigins RuleOrigins
 }
 
 // Api configures the native HTTP control-plane API.
@@ -257,6 +259,7 @@ func New(sections []*config_parser.Section) (conf *Config, err error) {
 		if err := decodeConfigSection(conf, spec.name, section.Val); err != nil {
 			return nil, fmt.Errorf("failed to parse \"%v\": %w", spec.name, err)
 		}
+		conf.recordRuleOrigins(section.Val)
 		section.Parsed = true
 	}
 

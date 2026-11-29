@@ -372,6 +372,16 @@ func decodeNodeCursor(raw string) (nodeCursor, bool) {
 	return nodeCursor{generation: string(decoded)[:separator], offset: offset}, true
 }
 
+// inventoryScope binds a node or provider page walk to one generation of one
+// engine instance. Generation IDs restart with the process, so a cursor kept
+// across a restart must still expire.
+func (p *nativeAPIProvider) inventoryScope(generationID string) string {
+	if p.status == nil {
+		return generationID
+	}
+	return p.status.snapshot().InstanceID + ":" + generationID
+}
+
 func (p *nativeAPIProvider) ListNodes(ctx context.Context, groupID string, limit int, cursor string) (nativeapi.NodeList, error) {
 	if err := ctx.Err(); err != nil {
 		return nativeapi.NodeList{}, err
@@ -384,14 +394,14 @@ func (p *nativeAPIProvider) ListNodes(ctx context.Context, groupID string, limit
 	if err != nil {
 		return nativeapi.NodeList{}, err
 	}
-	return nodePage(nodes, active.generation.id, limit, cursor)
+	return nodePage(nodes, p.inventoryScope(active.generation.id), limit, cursor)
 }
 
-func nodePage(nodes []nodeInventoryEntry, generation string, limit int, cursor string) (nativeapi.NodeList, error) {
+func nodePage(nodes []nodeInventoryEntry, scope string, limit int, cursor string) (nativeapi.NodeList, error) {
 	offset := 0
 	if cursor != "" {
 		decoded, ok := decodeNodeCursor(cursor)
-		if !ok || decoded.generation != generation || decoded.offset > len(nodes) {
+		if !ok || decoded.generation != scope || decoded.offset > len(nodes) {
 			return nativeapi.NodeList{}, nativeapi.NewAPIError(410, "snapshot_expired", "cursor does not belong to the current node snapshot")
 		}
 		offset = decoded.offset
@@ -409,7 +419,7 @@ func nodePage(nodes []nodeInventoryEntry, generation string, limit int, cursor s
 		Nodes:      projected,
 	}
 	if end < len(nodes) {
-		next := encodeNodeCursor(nodeCursor{generation: generation, offset: end})
+		next := encodeNodeCursor(nodeCursor{generation: scope, offset: end})
 		page.NextCursor = &next
 	}
 	return page, nil

@@ -514,7 +514,7 @@ func newTraceDNSTestPlane(t *testing.T, fallback string, rules ...*config_parser
 			routingMatcher:      matcher,
 			routingTraceMatcher: matcher,
 			routingRules:        snapshots,
-			routingFallback:     fallback,
+			routingFallback:     fallbackSelector{Outbound: fallback},
 			outbounds:           []*outbound.DialerGroup{consts.OutboundDirect: nil},
 		},
 		traceDnsOption: option,

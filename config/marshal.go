@@ -25,6 +25,9 @@ func (c *Config) Marshal(indentSpace int) (b []byte, err error) {
 	v := reflect.ValueOf(*c)
 	t := v.Type()
 	for i := 0; i < v.NumField(); i++ {
+		if !t.Field(i).IsExported() {
+			continue
+		}
 		k, ok := t.Field(i).Tag.Lookup("mapstructure")
 		if !ok {
 			return nil, fmt.Errorf("section %v misses tag mapstructure", t.Field(i).Name)

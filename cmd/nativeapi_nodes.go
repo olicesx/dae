@@ -8,7 +8,7 @@ package cmd
 import (
 	"context"
 	"encoding/base64"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -361,15 +361,16 @@ func decodeNodeCursor(raw string) (nodeCursor, bool) {
 	if err != nil {
 		return nodeCursor{}, false
 	}
-	separator := strings.LastIndex(string(decoded), ":")
-	if separator <= 0 {
+	generation, offsetText, found := strings.CutLast(string(decoded), ":")
+	// A cursor is "<generation>:<offset>" and the generation may not be empty.
+	if !found || generation == "" {
 		return nodeCursor{}, false
 	}
-	offset, err := strconv.Atoi(string(decoded)[separator+1:])
+	offset, err := strconv.Atoi(offsetText)
 	if err != nil || offset < 0 {
 		return nodeCursor{}, false
 	}
-	return nodeCursor{generation: string(decoded)[:separator], offset: offset}, true
+	return nodeCursor{generation: generation, offset: offset}, true
 }
 
 // inventoryScope binds a node or provider page walk to one generation of one
@@ -406,10 +407,7 @@ func nodePage(nodes []nodeInventoryEntry, scope string, limit int, cursor string
 		}
 		offset = decoded.offset
 	}
-	end := offset + limit
-	if end > len(nodes) {
-		end = len(nodes)
-	}
+	end := min(offset+limit, len(nodes))
 	projected := make([]nativeapi.Node, 0, end-offset)
 	for _, entry := range nodes[offset:end] {
 		projected = append(projected, entry.node())
@@ -466,7 +464,7 @@ func (entry nodeInventoryEntry) node() nativeapi.Node {
 		Name:            property.Name,
 		Protocol:        optionalString(property.Protocol),
 		SubscriptionTag: optionalString(property.SubscriptionTag),
-		ProviderID:      stringPointer(providerIDOf(property.ProviderTag)),
+		ProviderID:      new(providerIDOf(property.ProviderTag)),
 		GroupIDs:        entry.groupIDs,
 		Health:          health,
 	}
@@ -542,7 +540,7 @@ func mergeSortedStrings(existing []string, additional []string) []string {
 		return existing
 	}
 	merged := append(append([]string{}, existing...), additional...)
-	sort.Strings(merged)
+	slices.Sort(merged)
 	unique := merged[:0]
 	for _, value := range merged {
 		if len(unique) == 0 || unique[len(unique)-1] != value {

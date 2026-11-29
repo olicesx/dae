@@ -27,10 +27,8 @@ func newDialTargetHandoffPlane(t *testing.T, handoff *DnsController) *ControlPla
 	log := logrus.New()
 	log.SetOutput(io.Discard)
 	plane := &ControlPlane{
-		log: log,
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			dialMode: consts.DialMode_Domain,
-		},
+		log:      log,
+		dialMode: consts.DialMode_Domain,
 	}
 	if handoff != nil {
 		plane.SetDNSHandoffController(handoff)

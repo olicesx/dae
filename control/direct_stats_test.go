@@ -303,9 +303,8 @@ func TestDirectStatsSnapshotSkipsUnreadableObserver(t *testing.T) {
 
 func TestStageDirectStatsFailureIsBestEffort(t *testing.T) {
 	core := &controlPlaneCore{log: logrus.New()}
-	link := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{
-		Index: 7, Name: "eth0", EncapType: "ether",
-	}}
+	link := &netlink.Dummy{
+		Index: 7, Name: "eth0", EncapType: "ether"}
 	// No bpf object is available, so the collection load fails. An optional
 	// observer must not turn that into a bind error.
 	if err := core.stageDirectStatsHookForLink(link, false, false, false, true, true); err != nil {

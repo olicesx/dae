@@ -685,11 +685,9 @@ func tcpUdpBlackholeFallbackFixture() DnsCorpusFixture {
 
 func dnsAAAAResponseMsg(name, address string) *dnsmessage.Msg {
 	return &dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Response:           true,
-			RecursionAvailable: true,
-		},
-		Question: []dnsmessage.Question{{Name: name, Qtype: dnsmessage.TypeAAAA, Qclass: dnsmessage.ClassINET}},
+		Response:           true,
+		RecursionAvailable: true,
+		Question:           []dnsmessage.Question{{Name: name, Qtype: dnsmessage.TypeAAAA, Qclass: dnsmessage.ClassINET}},
 		Answer: []dnsmessage.RR{&dnsmessage.AAAA{
 			Hdr:  dnsmessage.RR_Header{Name: name, Rrtype: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, Ttl: 60},
 			AAAA: net.ParseIP(address).To16(),

@@ -102,7 +102,7 @@ func TestTrackUdpConnStateTuplePairKeepsSharedTuple(t *testing.T) {
 		if err := connMap.Update(&sharedForward, &value, ebpf.UpdateAny); err != nil {
 			t.Fatalf("seed conn_state: %v", err)
 		}
-		manager.udpBPF.Store(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: connMap}})
+		manager.udpBPF.Store(&bpfObjects{ConnStateMap: connMap})
 	}
 
 	owner := &UdpEndpoint{udpConnStateOwner: manager}

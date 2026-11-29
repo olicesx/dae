@@ -236,14 +236,12 @@ func interruptQUICConnOnCancel(ctx context.Context, conn quic.EarlyConnection) f
 
 func (r *Router) lookupType(ctx context.Context, upstream *componentdns.Upstream, host string, qtype uint16) ([]net.IPAddr, error) {
 	msg := dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Id:               uint16(fastrand.Intn(1 << 16)),
-			Response:         false,
-			Opcode:           0,
-			Truncated:        false,
-			RecursionDesired: true,
-			Authoritative:    false,
-		},
+		Id:               uint16(fastrand.Intn(1 << 16)),
+		Response:         false,
+		Opcode:           0,
+		Truncated:        false,
+		RecursionDesired: true,
+		Authoritative:    false,
 	}
 	msg.SetQuestion(dnsmessage.CanonicalName(host), qtype)
 	// Pack into the pooled buffer instead of allocating per query.

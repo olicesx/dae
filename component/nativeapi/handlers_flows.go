@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -105,12 +106,7 @@ type connectionOrder struct {
 }
 
 func isConnectionSort(field string) bool {
-	for _, candidate := range connectionSortFields {
-		if candidate == field {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(connectionSortFields, field)
 }
 
 // parseConnectionOrder reads `sort`, `order` and `window_seconds`. A non-empty

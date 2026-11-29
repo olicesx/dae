@@ -171,11 +171,10 @@ func newRealSocks5EndpointDialer(t *testing.T, proxyAddr string) *componentdiale
 	return componentdialer.NewDialerContext(context.Background(), underlay,
 		&componentdialer.GlobalOption{Log: logger, CheckInterval: time.Second},
 		componentdialer.InstanceOption{DisableCheck: true},
-		&componentdialer.Property{Property: D.Property{
+		&componentdialer.Property{
 			Name:     "socks5",
 			Address:  proxyAddr,
-			Protocol: "socks5",
-		}},
+			Protocol: "socks5"},
 	)
 }
 
@@ -294,10 +293,8 @@ func newRealUdpE2EControlPlane(t *testing.T, d *componentdialer.Dialer) *Control
 	outbounds := make([]*ob.DialerGroup, int(consts.OutboundUserDefinedMin)+1)
 	outbounds[consts.OutboundUserDefinedMin] = newTestFixedOutboundGroup(d)
 	return &ControlPlane{
-		log: logger,
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			outbounds: outbounds,
-		},
+		log:           logger,
+		outbounds:     outbounds,
 		soMarkFromDae: 0,
 	}
 }
@@ -416,7 +413,7 @@ func TestE2ERealSocks5ReplyDroughtRebuildsAndRecovers(t *testing.T) {
 	// endpoint; only the wall clock is compressed, because the 30s window itself
 	// is covered uncompressed by TestE2ERealSocks5UncompressedDroughtWindow.
 	const sent = 70 // >= udpEndpointReplyDroughtMinRate * window
-	for i := 0; i < sent; i++ {
+	for i := range sent {
 		e.mustSend("dead-" + strconv.Itoa(i))
 	}
 	if got := ue1.writesSinceReply.Load(); got < sent {
@@ -462,7 +459,7 @@ func TestE2ERealSocks5ReplyDroughtRebuildsAndRecovers(t *testing.T) {
 	}
 	// No reply has arrived yet, so the fresh session cannot fire the gate
 	// again, however much the client transmits into it.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		e.mustSend("rebuild-probe-" + strconv.Itoa(i))
 	}
 	if e.endpoint() != ue2 || ue2.dead.Load() {
@@ -490,7 +487,7 @@ func TestE2ERealSocks5ProbingEndpointNeverRebuilds(t *testing.T) {
 	e := newRealUdpE2E(t, newRealSocks5EndpointDialer(t, srv.addr()), flowDstA)
 
 	const sent = 80
-	for i := 0; i < sent; i++ {
+	for i := range sent {
 		e.mustSend("probe-" + strconv.Itoa(i))
 	}
 	ue1 := e.endpoint()
@@ -544,7 +541,7 @@ func TestE2ERealSocks5LivePeerMasksReapedPeer(t *testing.T) {
 	if reaped := targetA.reap(); !slices.Contains(reaped, portA) {
 		t.Fatalf("reaped ports = %v, want %s", reaped, portA)
 	}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		e.mustSend("a-dead-" + strconv.Itoa(i))
 		sendToB("peer-b-" + strconv.Itoa(i+1))
 		targetB.waitFor(t, "peer-b-"+strconv.Itoa(i+1), e2eWaitBudget)
@@ -620,7 +617,7 @@ func TestE2ERealSocks5BurstyFlowStillRecovers(t *testing.T) {
 
 	// A burst: real datagrams, really written through the real association.
 	const burst = 20
-	for i := 0; i < burst; i++ {
+	for i := range burst {
 		e.mustSend("burst-" + strconv.Itoa(i))
 	}
 	if got := target.count("burst-0"); got != 0 {
@@ -868,7 +865,7 @@ func TestE2ERealSocks5DroughtRateBoundary(t *testing.T) {
 		if reaped := target.reap(); !slices.Contains(reaped, port1) {
 			t.Fatalf("reaped ports = %v, want %s", reaped, port1)
 		}
-		for i := 0; i < writes; i++ {
+		for i := range writes {
 			e.mustSend("rate-" + strconv.Itoa(i))
 		}
 		if got := ue1.writesSinceReply.Load(); got < int64(writes) {
@@ -909,9 +906,7 @@ func TestE2ERealSocks5UncompressedDroughtWindow(t *testing.T) {
 	var writeErrs atomic.Int64
 	var writes atomic.Int64
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ticker := time.NewTicker(50 * time.Millisecond) // 20 Hz
 		defer ticker.Stop()
 		for i := 0; ; i++ {
@@ -930,7 +925,7 @@ func TestE2ERealSocks5UncompressedDroughtWindow(t *testing.T) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 
 	start := time.Now()
 	var rebuiltAt time.Duration

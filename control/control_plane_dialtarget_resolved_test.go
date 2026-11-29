@@ -28,7 +28,7 @@ func TestDialTargetForResolvedDomainFollowsDialMode(t *testing.T) {
 		{consts.DialMode_DomainCao, domain + ":443"},
 		{consts.DialMode_Ip, dst.String()},
 	} {
-		c := &ControlPlane{controlPlaneGenerationState: controlPlaneGenerationState{dialMode: tt.mode}}
+		c := &ControlPlane{dialMode: tt.mode}
 		if got := c.DialTargetForResolvedDomain(proxy, dst, domain); got != tt.want {
 			t.Fatalf("dial mode %v: dial target = %q, want %q", tt.mode, got, tt.want)
 		}
@@ -38,7 +38,7 @@ func TestDialTargetForResolvedDomainFollowsDialMode(t *testing.T) {
 			}
 		}
 	}
-	c := &ControlPlane{controlPlaneGenerationState: controlPlaneGenerationState{dialMode: consts.DialMode_Domain}}
+	c := &ControlPlane{dialMode: consts.DialMode_Domain}
 	for _, host := range []string{"", "185.199.108.133", "[2606:50c0::154]"} {
 		if got := c.DialTargetForResolvedDomain(proxy, dst, host); got != dst.String() {
 			t.Fatalf("host %q: dial target = %q, want the numeric destination", host, got)

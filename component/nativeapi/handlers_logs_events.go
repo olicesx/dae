@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,12 +41,7 @@ func writeSSEFrame(w http.ResponseWriter, frame SSEFrame) error {
 }
 
 func containsString(values []string, value string) bool {
-	for _, item := range values {
-		if item == value {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, value)
 }
 
 func (s *Server) streamFrames(w http.ResponseWriter, r *http.Request, stream *SSEStream) {
@@ -152,7 +148,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	var kinds []string
 	if raw := strings.TrimSpace(r.URL.Query().Get("kinds")); raw != "" {
 		seen := map[string]struct{}{}
-		for _, kind := range strings.Split(raw, ",") {
+		for kind := range strings.SplitSeq(raw, ",") {
 			kind = strings.TrimSpace(kind)
 			if kind == "" {
 				continue

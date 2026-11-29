@@ -22,12 +22,10 @@ import (
 func TestDoH_ForwardDNS_RetriesOnClosedConnection(t *testing.T) {
 	attempts := 0
 	d := &DoH{
-		Upstream: dns.Upstream{
-			Scheme:   dns.UpstreamScheme_HTTPS,
-			Hostname: "223.5.5.5",
-			Port:     443,
-			Path:     "/dns-query",
-		},
+		Scheme:       dns.UpstreamScheme_HTTPS,
+		Hostname:     "223.5.5.5",
+		Port:         443,
+		Path:         "/dns-query",
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("223.5.5.5:443")},
 	}
 	d.clientFactory = func() *http.Client { return &http.Client{} }
@@ -36,7 +34,7 @@ func TestDoH_ForwardDNS_RetriesOnClosedConnection(t *testing.T) {
 		if attempts == 1 {
 			return nil, net.ErrClosed
 		}
-		return &dnsmessage.Msg{MsgHdr: dnsmessage.MsgHdr{Id: 42}}, nil
+		return &dnsmessage.Msg{Id: 42}, nil
 	}
 
 	msg, err := d.ForwardDNS(context.Background(), []byte("query"))
@@ -52,7 +50,7 @@ func TestDoH_ForwardDNS_RetriesOnClosedConnection(t *testing.T) {
 }
 
 func TestDoH_ForwardDNS_ClosedForwarderReturnsErrClosed(t *testing.T) {
-	d := &DoH{Upstream: dns.Upstream{Scheme: dns.UpstreamScheme_HTTPS}}
+	d := &DoH{Scheme: dns.UpstreamScheme_HTTPS}
 	d.clientFactory = func() *http.Client { return &http.Client{} }
 	if err := d.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -67,7 +65,7 @@ func TestDoH_CloseForceClosesInflightGeneration(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	d := &DoH{
-		Upstream:     dns.Upstream{Scheme: dns.UpstreamScheme_H3},
+		Scheme:       dns.UpstreamScheme_H3,
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	d.clientFactory = func() *http.Client {
@@ -115,7 +113,7 @@ func TestDoH_ResponseErrorDoesNotReplaceClient(t *testing.T) {
 	responseErr := errors.New("unexpected content-type")
 	var created atomic.Int32
 	d := &DoH{
-		Upstream:     dns.Upstream{Scheme: dns.UpstreamScheme_H3},
+		Scheme:       dns.UpstreamScheme_H3,
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	d.clientFactory = func() *http.Client {
@@ -178,7 +176,7 @@ func TestDoH_CloseWaitsForRetiredGeneration(t *testing.T) {
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	d := &DoH{
-		Upstream:     dns.Upstream{Scheme: dns.UpstreamScheme_H3},
+		Scheme:       dns.UpstreamScheme_H3,
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	d.clientFactory = func() *http.Client {
@@ -257,12 +255,10 @@ func TestDoH_ReplacementWaitsForInflightGeneration(t *testing.T) {
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	d := &DoH{
-		Upstream: dns.Upstream{
-			Scheme:   dns.UpstreamScheme_H3,
-			Hostname: "dns.example",
-			Port:     443,
-			Path:     "/dns-query",
-		},
+		Scheme:       dns.UpstreamScheme_H3,
+		Hostname:     "dns.example",
+		Port:         443,
+		Path:         "/dns-query",
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	d.clientFactory = func() *http.Client {

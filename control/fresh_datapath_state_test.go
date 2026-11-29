@@ -20,11 +20,10 @@ func TestFreshDatapathStateReplacesProcessFlowMapsAndKeepsCapacity(t *testing.T)
 	redirectTrack := newJanitorTestMap(t, "redirect_track")
 	cookiePID := newJanitorTestMap(t, "cookie_pid_map")
 	plane := &ControlPlane{core: &controlPlaneCore{}}
-	plane.core.bpf.Store(&bpfObjects{bpfMaps: bpfMaps{
+	plane.core.bpf.Store(&bpfObjects{
 		ConnStateMap:  connState,
 		RedirectTrack: redirectTrack,
-		CookiePidMap:  cookiePID,
-	}})
+		CookiePidMap:  cookiePID})
 
 	state, err := plane.SnapshotFreshDatapathState()
 	if err != nil {
@@ -52,8 +51,8 @@ func TestFreshDatapathStateReplacesProcessFlowMapsAndKeepsCapacity(t *testing.T)
 func TestAdoptProcessFlowDatapathMovesUDPDeletionToSuccessorHandle(t *testing.T) {
 	oldMap := newJanitorTestMap(t, "conn_state_map")
 	newMap := newJanitorTestMap(t, "conn_state_map")
-	oldBPF := &bpfObjects{bpfMaps: bpfMaps{ConnStateMap: oldMap}}
-	newBPF := &bpfObjects{bpfMaps: bpfMaps{ConnStateMap: newMap}}
+	oldBPF := &bpfObjects{ConnStateMap: oldMap}
+	newBPF := &bpfObjects{ConnStateMap: newMap}
 	manager := NewSessionManager(context.Background())
 	defer func() { _ = manager.Close() }()
 	manager.udpBPF.Store(oldBPF)

@@ -37,16 +37,14 @@ func TestDialerGroupBothSelectionWritesAndSnapshotsAreSerialized(t *testing.T) {
 	group, dialers := newSelectGroup(t, DialerSelectionPolicy{Policy: consts.DialerSelectionPolicy_Select}, 2)
 	var writers sync.WaitGroup
 	for range 8 {
-		writers.Add(1)
-		go func() {
-			defer writers.Done()
+		writers.Go(func() {
 			for i := range 1000 {
 				if _, err := group.SetSelectionBoth(i % len(dialers)); err != nil {
 					t.Errorf("SetSelectionBoth: %v", err)
 					return
 				}
 			}
-		}()
+		})
 	}
 	done := make(chan struct{})
 	go func() {

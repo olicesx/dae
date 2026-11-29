@@ -91,7 +91,7 @@ func TestTraceRoutingReportsMissingInputsAsIndeterminate(t *testing.T) {
 	)
 	input := RoutingTraceInput{
 		Network: consts.L4ProtoType_TCP,
-		DstIP:   addrPointer(netip.MustParseAddr("198.51.100.10")),
+		DstIP:   new(netip.MustParseAddr("198.51.100.10")),
 		DstPort: 443,
 	}
 	evaluation, err := matcher.TraceRouting(context.Background(), input, rules, "direct")
@@ -170,8 +170,4 @@ func TestTraceRoutingHonorsCanceledContext(t *testing.T) {
 	if _, err := matcher.TraceRouting(ctx, RoutingTraceInput{}, rules, "direct"); err != context.Canceled {
 		t.Fatalf("TraceRouting error = %v, want context.Canceled", err)
 	}
-}
-
-func addrPointer(value netip.Addr) *netip.Addr {
-	return &value
 }

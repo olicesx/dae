@@ -122,3 +122,15 @@ There are ways to resolve it:
 
 1. Method 1: Use `clang-15` or higher versions to compile dae. Or just download dae from [releases](https://github.com/daeuniverse/dae/releases).
 2. Method 2: Add CFLAGS `-D__UNROLL_ROUTE_LOOP` while compiling. However, it will increse memory occupation (or swap space) at the eBPF loading stage (about 180MB). For example, compile dae to ARM64 using `make CGO_ENABLED=0 GOARCH=arm64 CFLAGS="-D__UNROLL_ROUTE_LOOP"`.
+
+## Profiling and goroutine leaks
+
+Set `pprof_port` to a non-zero value to serve the Go pprof endpoints on the loopback interface, for example `pprof_port: 6060`. The profiles are then available under `http://127.0.0.1:6060/debug/pprof/`, such as `profile` (CPU), `heap` and `goroutine`.
+
+Builds made with Go 1.27 or later also serve the `goroutineleak` profile:
+
+```shell
+go tool pprof http://127.0.0.1:6060/debug/pprof/goroutineleak
+```
+
+A leaked goroutine is one that is blocked on a channel, mutex or condition variable that no other goroutine can reach, so the profile helps when the goroutine count keeps growing after reloads or reconnects. Fetch it on demand only, because each request runs a garbage collection. Goroutines that are still reachable, including those held by global state, are not reported there; use the `goroutine` profile to inspect them.

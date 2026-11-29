@@ -15,7 +15,7 @@ import (
 func dnsTypeParams(values []string) []string {
 	types := make([]string, 0, len(values))
 	for _, value := range values {
-		for _, item := range strings.Split(value, ",") {
+		for item := range strings.SplitSeq(value, ",") {
 			item = strings.ToUpper(strings.TrimSpace(item))
 			if item != "" {
 				types = append(types, item)

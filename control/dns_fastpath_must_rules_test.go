@@ -132,7 +132,6 @@ func TestMustRulesUDPDnsUsesPlainIngress(t *testing.T) {
 	dst := netip.MustParseAddrPort("1.1.1.1:53")
 
 	for _, must := range []uint8{0, 1} {
-		must := must
 		t.Run(map[uint8]string{0: "fast path", 1: "plain udp"}[must], func(t *testing.T) {
 			restore := swapUdpEndpointPoolForTest(t)
 			defer restore()
@@ -175,7 +174,7 @@ func TestMustRulesUDPDnsUsesPlainIngress(t *testing.T) {
 
 			cp, _ := newGetCountDialingControlPlane(t)
 			core := &controlPlaneCore{}
-			core.bpf.Store(&bpfObjects{bpfMaps: bpfMaps{RoutingHandoffMap: m}})
+			core.bpf.Store(&bpfObjects{RoutingHandoffMap: m})
 			cp.core = core
 
 			keys := countPoolGets(t, func() {

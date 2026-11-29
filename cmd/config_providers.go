@@ -322,7 +322,7 @@ func providerKindOf(link string) string {
 // blockIndent returns the indentation the entries inside a block use,
 // defaulting to two spaces when the block has no entry to copy from.
 func blockIndent(text string, from int) string {
-	for _, line := range strings.Split(text[from:], "\n") {
+	for line := range strings.SplitSeq(text[from:], "\n") {
 		trimmed := strings.TrimLeft(line, " \t")
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

@@ -195,8 +195,8 @@ func serveDNSQueryThroughListener(t *testing.T, ctrl *DnsController, transport, 
 	t.Helper()
 	logger := newDNSListenerTestLogger()
 	plane := &ControlPlane{
-		ctx:                    context.Background(),
-		controlPlaneDNSRuntime: controlPlaneDNSRuntime{dnsController: ctrl},
+		ctx:           context.Background(),
+		dnsController: ctrl,
 	}
 	listener, err := NewDNSListener(logger, "127.0.0.1:5353", plane)
 	require.NoError(t, err)

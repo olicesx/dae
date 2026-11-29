@@ -6,6 +6,7 @@
 package control
 
 import (
+	"maps"
 	"net/netip"
 	"sync"
 	"testing"
@@ -52,13 +53,9 @@ func (w *fakeSniMapWriter) snapshot() (puts map[bpfRoutingEpochIp]bpfDomainRouti
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	puts = make(map[bpfRoutingEpochIp]bpfDomainRouting, len(w.puts))
-	for k, v := range w.puts {
-		puts[k] = v
-	}
+	maps.Copy(puts, w.puts)
 	dels = make(map[bpfRoutingEpochIp]int, len(w.dels))
-	for k, v := range w.dels {
-		dels[k] = v
-	}
+	maps.Copy(dels, w.dels)
 	return puts, w.putN, dels
 }
 
@@ -246,7 +243,7 @@ func TestSniLearningZeroBitmapRecordsOwnerSkipsMapWrite(t *testing.T) {
 func TestSniLearningQueueFullDropsAndCounts(t *testing.T) {
 	s, _, _ := newTestSniLearning(t, false)
 	addr := testAddr(t, "2001:db8::6")
-	for i := 0; i < sniLearningQueueSize; i++ {
+	for range sniLearningQueueSize {
 		s.queue <- sniLearnTask{addr: sniRoutingKey(addr), domain: "a.group.example", epoch: s.policyEpoch}
 	}
 	s.LearnSniffed(addr, "overflow.group.example", sniffing.SniffProtocolTLS)

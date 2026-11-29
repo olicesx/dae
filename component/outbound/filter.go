@@ -9,7 +9,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -93,7 +93,7 @@ func sortedSubscriptionTags(tagToNodeList map[string][]string) []string {
 	for tag := range tagToNodeList {
 		tags = append(tags, tag)
 	}
-	sort.Strings(tags)
+	slices.Sort(tags)
 	return tags
 }
 
@@ -156,7 +156,7 @@ func (s *DialerSet) logParseFailureSummary() {
 	for tag := range byTag {
 		tags = append(tags, tag)
 	}
-	sort.Strings(tags)
+	slices.Sort(tags)
 	parts := make([]string, 0, len(tags))
 	for _, tag := range tags {
 		parts = append(parts, fmt.Sprintf("%s=%d", tag, byTag[tag]))

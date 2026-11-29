@@ -57,7 +57,7 @@ func TestDialerOrderIsDeterministic(t *testing.T) {
 		return names
 	}
 	want := []string{"inline-a", "a-1", "b-1", "b-2"}
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		got := order()
 		if len(got) != len(want) {
 			t.Fatalf("dialers = %v, want %v", got, want)

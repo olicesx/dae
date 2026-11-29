@@ -71,7 +71,7 @@ func TestActiveDNSControllerReleasesGateOnPanic(t *testing.T) {
 
 	controller := &DnsController{dnsControllerStore: newDnsControllerStore()}
 	plane := &ControlPlane{
-		controlPlaneDNSRuntime: controlPlaneDNSRuntime{dnsController: controller},
+		dnsController: controller,
 	}
 	plane.publishActiveControlPlane()
 

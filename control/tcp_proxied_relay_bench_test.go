@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package control
 
 import (
@@ -39,7 +44,7 @@ func BenchmarkProxiedTCPRelay(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(payload)))
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		b.StopTimer()
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -122,9 +127,7 @@ func BenchmarkProxiedGatherWrite(b *testing.B) {
 	}()
 
 	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		raw, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			b.Fatal(err)

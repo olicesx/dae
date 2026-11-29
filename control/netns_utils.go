@@ -649,10 +649,8 @@ func (ns *DaeNetns) setupVeth() (err error) {
 	// ip l a dae0 type veth peer name dae0peer
 	_ = deleteLinkFunc(HostVethName)
 	if err = netlink.LinkAdd(&netlink.Veth{
-		LinkAttrs: netlink.LinkAttrs{
-			Name:   HostVethName,
-			TxQLen: DaeVethTxQLen,
-		},
+		Name:       HostVethName,
+		TxQLen:     DaeVethTxQLen,
 		PeerName:   NsVethName,
 		PeerTxQLen: DaeVethTxQLen,
 	}); err != nil {

@@ -24,11 +24,9 @@ import (
 func newTestSniConsultPlane(t *testing.T, dialMode consts.DialMode, matcher *RoutingMatcher) *ControlPlane {
 	t.Helper()
 	return &ControlPlane{
-		log: logrus.New(),
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			dialMode:       dialMode,
-			routingMatcher: matcher,
-		},
+		log:            logrus.New(),
+		dialMode:       dialMode,
+		routingMatcher: matcher,
 	}
 }
 

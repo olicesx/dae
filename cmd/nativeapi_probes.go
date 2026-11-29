@@ -6,6 +6,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,7 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -281,16 +282,11 @@ func (o *nativeAPIOperations) executeProbe(request nativeapi.ProbeRequest) (nati
 			}
 		}
 	}
-	workers := probeMaxActiveJobs
-	if workers > len(rows) {
-		workers = len(rows)
-	}
+	workers := min(probeMaxActiveJobs, len(rows))
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for _, row := range rows {
-		wg.Add(1)
-		go func(row probeRow) {
-			defer wg.Done()
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if ctx.Err() != nil {
@@ -304,7 +300,7 @@ func (o *nativeAPIOperations) executeProbe(request nativeapi.ProbeRequest) (nati
 			}
 			defer releaseTarget()
 			result.Results[row.index] = runProbeMember(ctx, row.member, request, row.transport, row.ipVersion, soMark, plane.DirectDialer(), targets)
-		}(row)
+		})
 	}
 	wg.Wait()
 	return result, nil
@@ -325,8 +321,7 @@ func (o *nativeAPIOperations) validateProbeFanout(request nativeapi.ProbeRequest
 	if err != nil {
 		// Keep the 422 a malformed member already carries; an unknown target
 		// is a 404 instead of a provider-failure 503.
-		var apiErr *nativeapi.APIError
-		if errors.As(err, &apiErr) {
+		if _, ok := errors.AsType[*nativeapi.APIError](err); ok {
 			return err
 		}
 		return nativeapi.NewAPIError(404, "resource_not_found", err.Error())
@@ -351,8 +346,7 @@ func safeProbeError(err error) *nativeapi.SafeError {
 	if err == nil {
 		return nil
 	}
-	var apiErr *nativeapi.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*nativeapi.APIError](err); ok {
 		return &nativeapi.SafeError{Code: apiErr.Code, Message: apiErr.Message}
 	}
 	return &nativeapi.SafeError{Code: "probe_failed", Message: err.Error()}
@@ -438,7 +432,7 @@ func probeMembers(plane *control.ControlPlane, request nativeapi.ProbeRequest) (
 		seen[value] = struct{}{}
 		members = append(members, probeMember{id: value, dialer: item})
 	}
-	sort.Slice(members, func(i, j int) bool { return members[i].id < members[j].id })
+	slices.SortFunc(members, func(a, b probeMember) int { return cmp.Compare(a.id, b.id) })
 	if len(members) > probeMaxMembersPerJob {
 		return nil, nativeapi.NewAPIError(422, "invalid_request", "probe expands to more members than this engine supports")
 	}

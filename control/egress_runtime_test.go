@@ -13,15 +13,14 @@ import (
 	"github.com/daeuniverse/dae/common/consts"
 	"github.com/daeuniverse/dae/component/outbound"
 	"github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/sirupsen/logrus"
 )
 
 func TestEgressSnapshotsReplaceOldSelections(t *testing.T) {
 	option := &dialer.GlobalOption{Log: logrus.New(), CheckInterval: time.Second}
 	dialers := []*dialer.Dialer{
-		dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option, dialer.InstanceOption{DisableCheck: true}, &dialer.Property{Property: D.Property{Name: "first"}}),
-		dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option, dialer.InstanceOption{DisableCheck: true}, &dialer.Property{Property: D.Property{Name: "second"}}),
+		dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option, dialer.InstanceOption{DisableCheck: true}, &dialer.Property{Name: "first"}),
+		dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option, dialer.InstanceOption{DisableCheck: true}, &dialer.Property{Name: "second"}),
 	}
 	group := outbound.NewDialerGroup(option, "egress-snapshot-test", dialers, []*dialer.Annotation{{}, {}},
 		outbound.DialerSelectionPolicy{Policy: consts.DialerSelectionPolicy_Select},

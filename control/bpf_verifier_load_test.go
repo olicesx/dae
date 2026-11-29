@@ -103,8 +103,7 @@ func loadProductionProgramsOnce(t *testing.T, useRedirectPeer, hasBpfGetCurrentT
 		// and formatting that wrapper prints only the summary line. Unwrap to
 		// the VerifierError for the instruction and register detail that is
 		// needed to diagnose a compiler-specific rejection.
-		var ve *ebpf.VerifierError
-		if errors.As(err, &ve) {
+		if ve, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 			t.Fatalf("load programs: %+v", ve)
 		}
 		t.Fatalf("load programs: %v", err)
@@ -149,8 +148,7 @@ func TestDirectStatsProgramsLoad(t *testing.T) {
 		Programs: ebpf.ProgramOptions{LogLevel: ebpf.LogLevelStats},
 	})
 	if err != nil {
-		var verr *ebpf.VerifierError
-		if errors.As(err, &verr) {
+		if verr, ok := errors.AsType[*ebpf.VerifierError](err); ok {
 			t.Fatalf("load direct stats programs: %+v", verr)
 		}
 		t.Fatalf("load direct stats programs: %v", err)

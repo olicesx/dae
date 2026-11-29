@@ -42,7 +42,7 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	log.SetOutput(io.Discard)
 	cp.log = log
 	cp.core = &controlPlaneCore{}
-	cp.core.InjectBpf(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: m}})
+	cp.core.InjectBpf(&bpfObjects{ConnStateMap: m})
 	cp.stop = make(chan struct{})
 
 	// The janitor reads CLOCK_MONOTONIC, so the fabricated ages must share that

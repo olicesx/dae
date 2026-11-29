@@ -19,7 +19,6 @@ import (
 	"github.com/daeuniverse/dae/common/consts"
 	ob "github.com/daeuniverse/dae/component/outbound"
 	componentdialer "github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/sirupsen/logrus"
 )
@@ -147,11 +146,9 @@ func newCountingProxyEndpointDialer(protocol, address string, conn netproxy.Conn
 		},
 		componentdialer.InstanceOption{DisableCheck: true},
 		&componentdialer.Property{
-			Property: D.Property{
-				Name:     protocol,
-				Address:  address,
-				Protocol: protocol,
-			},
+			Name:     protocol,
+			Address:  address,
+			Protocol: protocol,
 		},
 	), underlay
 }
@@ -168,11 +165,9 @@ func newFactoryProxyEndpointDialer(protocol, address string, factory func() netp
 		},
 		componentdialer.InstanceOption{DisableCheck: true},
 		&componentdialer.Property{
-			Property: D.Property{
-				Name:     protocol,
-				Address:  address,
-				Protocol: protocol,
-			},
+			Name:     protocol,
+			Address:  address,
+			Protocol: protocol,
 		},
 	), underlay
 }
@@ -189,11 +184,9 @@ func newSequenceProxyEndpointDialer(protocol, address string, results ...scripte
 		},
 		componentdialer.InstanceOption{DisableCheck: true},
 		&componentdialer.Property{
-			Property: D.Property{
-				Name:     protocol,
-				Address:  address,
-				Protocol: protocol,
-			},
+			Name:     protocol,
+			Address:  address,
+			Protocol: protocol,
 		},
 	), underlay
 }
@@ -204,10 +197,8 @@ func newUdpReuseSimulationControlPlane(outbound *ob.DialerGroup) *ControlPlane {
 	outbounds := make([]*ob.DialerGroup, int(consts.OutboundUserDefinedMin)+1)
 	outbounds[consts.OutboundUserDefinedMin] = outbound
 	return &ControlPlane{
-		log: logger,
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			outbounds: outbounds,
-		},
+		log:           logger,
+		outbounds:     outbounds,
 		soMarkFromDae: 0,
 	}
 }

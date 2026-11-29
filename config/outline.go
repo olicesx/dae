@@ -7,7 +7,7 @@ package config
 
 import (
 	"reflect"
-	"sort"
+	"slices"
 
 	jsoniter "github.com/json-iterator/go"
 )
@@ -42,7 +42,7 @@ func ExportOutline(version string) *Outline {
 	for k := range exporter.leaves {
 		leaves = append(leaves, k)
 	}
-	sort.Strings(leaves)
+	slices.Sort(leaves)
 
 	return &Outline{
 		Version:   version,

@@ -117,7 +117,7 @@ func TestGetOperationStatus(t *testing.T) {
 		Kind:        OperationKindReload,
 		Status:      OperationStatusSucceeded,
 		CreatedAt:   "2026-01-01T00:00:00Z",
-		FinishedAt:  strPtr("2026-01-01T00:00:01Z"),
+		FinishedAt:  new("2026-01-01T00:00:01Z"),
 		Result:      ReloadResult{},
 	}
 	server := newTestServer(t, Config{AllowAnonymousLoopback: true}, fakeRuntimeProvider{runtime: testRuntime()})
@@ -253,8 +253,8 @@ func TestTrafficHistoryParametersAndShape(t *testing.T) {
 		SampledEverySeconds: 1,
 		Samples: []TrafficHistorySample{{
 			SampledAt:              "2026-01-01T00:00:00Z",
-			UploadBytesPerSecond:   strPtr("10"),
-			DownloadBytesPerSecond: strPtr("20"),
+			UploadBytesPerSecond:   new("10"),
+			DownloadBytesPerSecond: new("20"),
 		}},
 	}}
 	server := newTestServer(t, Config{AllowAnonymousLoopback: true}, fakeRuntimeProvider{runtime: testRuntime()})
@@ -390,7 +390,7 @@ func TestOperationStoreEvictionKeepsLiveReplayKeys(t *testing.T) {
 	store.Succeed(accepted.OperationID, nil)
 	store.CommitReplayKey("keep-me")
 
-	for i := 0; i < MaxOperationRecords+64; i++ {
+	for i := range MaxOperationRecords + 64 {
 		rejected, _, err := store.Accept(OperationKindReload, "flood-"+strconv.Itoa(i), "")
 		if err != nil {
 			t.Fatalf("flood Accept %d: %v", i, err)

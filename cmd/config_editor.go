@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,7 +20,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -259,11 +259,19 @@ func (e *configEditor) loadSources() ([]configSourceFile, error) {
 			modTime: fi.ModTime(),
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].kind != out[j].kind {
-			return out[i].kind == "main"
+	slices.SortStableFunc(out, func(a, b configSourceFile) int {
+		if a.kind != b.kind {
+			// The main file comes first; the other kinds keep their order.
+			switch {
+			case a.kind == "main":
+				return -1
+			case b.kind == "main":
+				return 1
+			default:
+				return 0
+			}
 		}
-		return out[i].path < out[j].path
+		return cmp.Compare(a.path, b.path)
 	})
 	return out, nil
 }
@@ -315,15 +323,13 @@ func (e *configEditor) sourceView(s configSourceFile, readOnlyReason string) (na
 		lines++
 	}
 	view := nativeapi.ConfigSource{
-		ConfigSourceContent: nativeapi.ConfigSourceContent{
-			ID:            s.id,
-			Path:          s.path,
-			Kind:          s.kind,
-			ContentSHA256: rawSHA256(s.raw),
-			Bytes:         len(s.raw),
-			Content:       content,
-			LineCount:     lines,
-		},
+		ID:             s.id,
+		Path:           s.path,
+		Kind:           s.kind,
+		ContentSHA256:  rawSHA256(s.raw),
+		Bytes:          len(s.raw),
+		Content:        content,
+		LineCount:      lines,
 		Writable:       readOnlyReason == "",
 		ReadOnlyReason: contractReadOnlyReason(readOnlyReason),
 		LoadedAt:       s.modTime,

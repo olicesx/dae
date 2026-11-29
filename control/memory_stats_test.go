@@ -87,7 +87,7 @@ func TestMemoryHistoryWindowAndThinning(t *testing.T) {
 	stats := newMemoryStats()
 	stats.procSelf = procSelf
 	base := time.Unix(1700000000, 0)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		stats.now = func() time.Time { return base.Add(time.Duration(i) * time.Second) }
 		stats.sample()
 	}

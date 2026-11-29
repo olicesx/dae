@@ -46,10 +46,7 @@ func (l *routingTraceRateLimiter) allow(principal string, now time.Time) (bool, 
 	if l.global >= routingTraceGlobalRequestsPerMinute ||
 		principalCount >= routingTraceRequestsPerPrincipalPerMinute {
 		remaining := window.Add(time.Minute).Sub(now)
-		retryAfter := int((remaining + time.Second - 1) / time.Second)
-		if retryAfter < 1 {
-			retryAfter = 1
-		}
+		retryAfter := max(int((remaining+time.Second-1)/time.Second), 1)
 		return false, retryAfter
 	}
 	l.global++

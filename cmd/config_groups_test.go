@@ -25,8 +25,8 @@ func groupPatchJSON(value int) json.RawMessage {
 func TestApplyGroupConfigPatch(t *testing.T) {
 	document := nativeapi.GroupConfigDocument{
 		Config: nativeapi.GroupConfig{
-			CheckInterval: intPointer(15),
-			Tolerance:     intPointer(50),
+			CheckInterval: new(15),
+			Tolerance:     new(50),
 		},
 	}
 	updated, changed, err := applyGroupConfigPatch(document, []nativeapi.GroupConfigPatchOperation{
@@ -52,7 +52,7 @@ func TestApplyGroupConfigPatchRejectsUnsupportedAndInvalidValues(t *testing.T) {
 	})
 	require.Equal(t, "unsupported_value", flowAPIError(t, err).Code)
 
-	document.Config.Tolerance = intPointer(10_000_000_000)
+	document.Config.Tolerance = new(10_000_000_000)
 	_, _, err = applyGroupConfigPatch(document, []nativeapi.GroupConfigPatchOperation{
 		{Op: "copy", From: "/config/tolerance", Path: "/config/check_interval"},
 	})
@@ -68,7 +68,7 @@ func TestWriteGroupConfigOptionsPreservesCommentsAndAddsMissingOptions(t *testin
 		"    }\n" +
 		"}\n")
 	updated, err := writeGroupConfigOptions(source, "proxy", nativeapi.GroupConfig{
-		CheckInterval: intPointer(60),
+		CheckInterval: new(60),
 	}, groupConfigWrite{checkInterval: true, tolerance: true})
 	require.NoError(t, err)
 	require.Equal(t, "group {\n"+
@@ -80,8 +80,8 @@ func TestWriteGroupConfigOptionsPreservesCommentsAndAddsMissingOptions(t *testin
 		"}\n", string(updated))
 
 	added, err := writeGroupConfigOptions([]byte("group {\n    proxy {\n        policy: min\n    }\n}\n"), "proxy", nativeapi.GroupConfig{
-		CheckInterval: intPointer(20),
-		Tolerance:     intPointer(40),
+		CheckInterval: new(20),
+		Tolerance:     new(40),
 	}, groupConfigWrite{checkInterval: true, tolerance: true})
 	require.NoError(t, err)
 	require.True(t, strings.Contains(string(added), "        check_interval: 20s\n"))
@@ -109,7 +109,7 @@ func TestConfigEditorPatchGroupConfigCommitsAndReplays(t *testing.T) {
 			Value: groupPatchJSON(60),
 		}},
 	}
-	current := nativeapi.GroupConfigDocument{Config: nativeapi.GroupConfig{CheckInterval: intPointer(30)}}
+	current := nativeapi.GroupConfigDocument{Config: nativeapi.GroupConfig{CheckInterval: new(30)}}
 	_, _, accepted, err := editor.PatchGroupConfig(context.Background(), "proxy", current, revision, request, nil)
 	require.NoError(t, err)
 	require.NotNil(t, accepted)
@@ -137,8 +137,4 @@ func TestConfigEditorPatchGroupConfigCommitsAndReplays(t *testing.T) {
 	_, _, _, err = editor.PatchGroupConfig(context.Background(), "proxy", current, revision, stale, nil)
 	require.Equal(t, "stale_revision", flowAPIError(t, err).Code)
 	require.Equal(t, 1, operations.calls)
-}
-
-func intPointer(value int) *int {
-	return &value
 }

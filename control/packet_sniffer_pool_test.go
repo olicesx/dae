@@ -195,8 +195,7 @@ func BenchmarkPacketSnifferPool_ObserveFlowFamilyQuicInitial(b *testing.B) {
 	}
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		observed, changed := pool.ObserveFlowFamilyQuicInitial(targetKey, targetPayload)
 		if !observed || changed {
 			b.Fatalf("ObserveFlowFamilyQuicInitial() = (%v, %v), want (true, false)", observed, changed)
@@ -240,8 +239,7 @@ func BenchmarkPacketSnifferPool_RemoveFlowFamilySessions(b *testing.B) {
 	key := repopulate()
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		removed := pool.RemoveFlowFamilySessions(key)
 		if removed != 4 {
 			b.Fatalf("RemoveFlowFamilySessions() removed %d entries, want 4", removed)

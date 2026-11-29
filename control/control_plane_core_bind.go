@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 
 	"github.com/cilium/ebpf"
 	ciliumLink "github.com/cilium/ebpf/link"
@@ -78,11 +79,9 @@ func (c *controlPlaneCore) linkHdrLen(ifname string) (uint32, error) {
 
 func buildClsactQdisc(link netlink.Link) *netlink.GenericQdisc {
 	return &netlink.GenericQdisc{
-		QdiscAttrs: netlink.QdiscAttrs{
-			LinkIndex: link.Attrs().Index,
-			Handle:    netlink.MakeHandle(0xffff, 0),
-			Parent:    netlink.HANDLE_CLSACT,
-		},
+		LinkIndex: link.Attrs().Index,
+		Handle:    netlink.MakeHandle(0xffff, 0),
+		Parent:    netlink.HANDLE_CLSACT,
 		QdiscType: "clsact",
 	}
 }
@@ -334,8 +333,8 @@ func (c *controlPlaneCore) setupSkPidMonitor() error {
 			Program: prog.Prog,
 		})
 		if err != nil {
-			for i := len(attachedLinks) - 1; i >= 0; i-- {
-				_ = attachedLinks[i].Close()
+			for _, attachedLink := range slices.Backward(attachedLinks) {
+				_ = attachedLink.Close()
 			}
 			return fmt.Errorf("AttachCgroup: %v: %w", prog.Prog.String(), err)
 		}

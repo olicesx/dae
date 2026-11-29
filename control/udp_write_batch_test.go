@@ -493,10 +493,8 @@ func TestFallbackFlushStampsSendOnSuccess(t *testing.T) {
 func TestFallbackFlushDoesNotStampSendOnError(t *testing.T) {
 	sentinel := errors.New("boom")
 	conn := &fallbackOnlyConn{
-		mockPacketConn: mockPacketConn{
-			writeToFn: func(p []byte, addr string) (int, error) {
-				return 0, sentinel
-			},
+		writeToFn: func(p []byte, addr string) (int, error) {
+			return 0, sentinel
 		},
 	}
 	ue := &UdpEndpoint{conn: conn}
@@ -521,14 +519,12 @@ func TestFallbackFlushStampsSendOnPartialError(t *testing.T) {
 	sentinel := errors.New("boom")
 	var calls int
 	conn := &fallbackOnlyConn{
-		mockPacketConn: mockPacketConn{
-			writeToFn: func(p []byte, addr string) (int, error) {
-				calls++
-				if calls == 2 {
-					return 0, sentinel
-				}
-				return len(p), nil
-			},
+		writeToFn: func(p []byte, addr string) (int, error) {
+			calls++
+			if calls == 2 {
+				return 0, sentinel
+			}
+			return len(p), nil
 		},
 	}
 	ue := &UdpEndpoint{conn: conn}

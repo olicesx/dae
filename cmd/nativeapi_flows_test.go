@@ -69,7 +69,7 @@ func TestConnectionBytesAbsentForFlowsWithoutCounters(t *testing.T) {
 func TestFlowListConnectionIDIncludesActiveFlows(t *testing.T) {
 	active := control.SessionFlowSnapshot{ID: "f_active", Network: "tcp"}
 	history := []control.SessionFlowHistoryEntry{
-		{SessionFlowSnapshot: control.SessionFlowSnapshot{ID: "f_closed", Network: "tcp"}, State: "closed"},
+		{ID: "f_closed", Network: "tcp", State: "closed"},
 	}
 	filter := nativeapi.FlowFilter{ConnectionID: connectionIDOfFlow(active.ID)}
 	matched := matchingFlows([]control.SessionFlowSnapshot{active}, history, filter)

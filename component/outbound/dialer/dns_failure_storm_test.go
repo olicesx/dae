@@ -243,7 +243,7 @@ func TestProbeFailureBreaksConfirmationChain(t *testing.T) {
 		t.Fatal("setup: the storm must have evicted the node first")
 	}
 
-	for round := 0; round < 4; round++ {
+	for range 4 {
 		for i := 1; i < evidenceRevivalConfirmations; i++ {
 			probeSuccess(fastFlaky, typ, 130*time.Millisecond)
 		}

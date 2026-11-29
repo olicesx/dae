@@ -6,9 +6,10 @@
 package quicutils
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
-	"sort"
+	"slices"
 	"sync"
 )
 
@@ -102,8 +103,8 @@ func ReassembleCryptos(offsets []*CryptoFrameOffset, newPayload []byte) (newOffs
 	}
 
 	// Sort by offset to prepare for merge.
-	sort.Slice(offsets, func(i, j int) bool {
-		return offsets[i].UpperAppOffset < offsets[j].UpperAppOffset
+	slices.SortFunc(offsets, func(a, b *CryptoFrameOffset) int {
+		return cmp.Compare(a.UpperAppOffset, b.UpperAppOffset)
 	})
 
 	// Merge overlapping crypto frames.

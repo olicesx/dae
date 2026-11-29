@@ -117,9 +117,9 @@ func (fakeFlows) ListFlows(context.Context, FlowFilter) (FlowList, error) {
 
 func (fakeFlows) GetFlow(context.Context, string) (*FlowDetail, error) {
 	return &FlowDetail{
-		FlowSummary: FlowSummary{ID: "f", InstanceID: "i", Revision: 1, Network: "tcp", State: "closed", TraceStatus: "disabled"},
-		Input:       &FlowInput{DomainRuleIDs: []string{}},
-		Trace:       &FlowTrace{Status: "disabled", Missing: []string{"not_instrumented"}, Steps: []any{}},
+		ID: "f", InstanceID: "i", Revision: 1, Network: "tcp", State: "closed", TraceStatus: "disabled",
+		Input: &FlowInput{DomainRuleIDs: []string{}},
+		Trace: &FlowTrace{Status: "disabled", Missing: []string{"not_instrumented"}, Steps: []any{}},
 	}, nil
 }
 

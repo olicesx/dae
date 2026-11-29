@@ -6,10 +6,11 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	stderrors "errors"
 	"net"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,14 +152,14 @@ func (p *nativeAPIProvider) DnsCache(ctx context.Context, filter nativeapi.DnsCa
 	}
 	// The cache is a map, so the walk needs one deterministic order to make the
 	// keyset anchor meaningful.
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Domain != entries[j].Domain {
-			return entries[i].Domain < entries[j].Domain
+	slices.SortFunc(entries, func(a, b nativeapi.DnsCacheEntry) int {
+		if c := cmp.Compare(a.Domain, b.Domain); c != 0 {
+			return c
 		}
-		if entries[i].Type != entries[j].Type {
-			return entries[i].Type < entries[j].Type
+		if c := cmp.Compare(a.Type, b.Type); c != 0 {
+			return c
 		}
-		return entries[i].EntryID < entries[j].EntryID
+		return cmp.Compare(a.EntryID, b.EntryID)
 	})
 	instance := p.status.snapshot().InstanceID
 	// The bind names the filter set and limit, never the cache revision: every
@@ -282,8 +283,7 @@ func (p *nativeAPIProvider) DnsLog(ctx context.Context, filter nativeapi.DnsLogF
 	// turned name=exam into a filter that could never match example.com.
 	name := filter.Name
 	matched := make([]nativeapi.DnsLogRecord, 0, len(records))
-	for i := len(records) - 1; i >= 0; i-- {
-		record := records[i]
+	for _, record := range slices.Backward(records) {
 		if !dnsLogNameMatches(record.Question.Name, name) {
 			continue
 		}

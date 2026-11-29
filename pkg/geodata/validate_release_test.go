@@ -19,7 +19,7 @@ func bytesReader(payload []byte) *bytes.Reader { return bytes.NewReader(payload)
 func largeGeoIPList(t *testing.T, code string, items int) []byte {
 	t.Helper()
 	entry := &GeoIP{CountryCode: code}
-	for i := 0; i < items; i++ {
+	for i := range items {
 		address := make(net.IP, 4)
 		address[0], address[1], address[2] = 10, byte(i>>16), byte(i>>8)
 		entry.Cidr = append(entry.Cidr, &CIDR{Ip: address, Prefix: 32})

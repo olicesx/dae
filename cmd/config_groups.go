@@ -14,6 +14,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -357,8 +358,7 @@ func setGroupConfigLine(text, groupName, key string, value *string) (string, err
 		}
 		return text[:insertAt] + insertion + text[insertAt:], nil
 	}
-	for i := len(edits) - 1; i >= 0; i-- {
-		item := edits[i]
+	for _, item := range slices.Backward(edits) {
 		text = text[:item.start] + item.text + text[item.end:]
 	}
 	return text, nil

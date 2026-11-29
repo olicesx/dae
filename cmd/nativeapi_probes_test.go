@@ -34,7 +34,7 @@ func apiErrorOf(t *testing.T, err error) *nativeapi.APIError {
 func TestAcquireProbeTargetBoundsConcurrencyPerNode(t *testing.T) {
 	o := &nativeAPIOperations{}
 	ctx := context.Background()
-	for i := 0; i < probeMaxActiveJobs; i++ {
+	for i := range probeMaxActiveJobs {
 		release, err := o.acquireProbeTarget(ctx, "n_shared")
 		if err != nil {
 			t.Fatalf("acquire %d: %v", i, err)
@@ -57,7 +57,7 @@ func TestAcquireProbeTargetBoundsConcurrencyPerNode(t *testing.T) {
 func TestProbeGateBoundsQueue(t *testing.T) {
 	gate := newProbeGate()
 	now := time.Now()
-	for i := 0; i < probeMaxActiveJobs+probeMaxQueuedJobs; i++ {
+	for i := range probeMaxActiveJobs + probeMaxQueuedJobs {
 		if err := gate.reserve(now); err != nil {
 			t.Fatalf("reserve %d: %v", i, err)
 		}
@@ -94,13 +94,13 @@ func TestProbeGateRunsAtMostActiveJobsConcurrently(t *testing.T) {
 	gate := newProbeGate()
 	release := make(chan struct{})
 	running := make(chan struct{}, probeMaxActiveJobs)
-	for i := 0; i < probeMaxActiveJobs; i++ {
+	for range probeMaxActiveJobs {
 		go gate.run(func() {
 			running <- struct{}{}
 			<-release
 		})
 	}
-	for i := 0; i < probeMaxActiveJobs; i++ {
+	for range probeMaxActiveJobs {
 		select {
 		case <-running:
 		case <-time.After(2 * time.Second):
@@ -364,7 +364,7 @@ func TestAcquireProbeTargetPrunesIdleNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire busy: %v", err)
 	}
-	for i := 0; i < probeMaxActiveJobs-1; i++ {
+	for i := range probeMaxActiveJobs - 1 {
 		extra, err := o.acquireProbeTarget(ctx, "n_busy")
 		if err != nil {
 			t.Fatalf("acquire busy %d: %v", i, err)

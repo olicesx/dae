@@ -15,7 +15,6 @@ import (
 	"github.com/daeuniverse/dae/common/consts"
 	ob "github.com/daeuniverse/dae/component/outbound"
 	componentdialer "github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/netproxy"
 	dnsmessage "github.com/miekg/dns"
 	"github.com/sirupsen/logrus"
@@ -68,11 +67,9 @@ func newTestEndpointErrorDialer(protocol, address string, err error) (*component
 		},
 		componentdialer.InstanceOption{DisableCheck: true},
 		&componentdialer.Property{
-			Property: D.Property{
-				Name:     protocol,
-				Address:  address,
-				Protocol: protocol,
-			},
+			Name:     protocol,
+			Address:  address,
+			Protocol: protocol,
 		},
 	), underlay
 }
@@ -123,9 +120,7 @@ func newTestDialControlPlane(outbound *ob.DialerGroup) *ControlPlane {
 	outbounds := make([]*ob.DialerGroup, int(consts.OutboundUserDefinedMin)+1)
 	outbounds[consts.OutboundUserDefinedMin] = outbound
 	return &ControlPlane{
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			outbounds: outbounds,
-		},
+		outbounds:     outbounds,
 		soMarkFromDae: 0x100,
 	}
 }

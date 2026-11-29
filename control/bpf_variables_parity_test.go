@@ -240,7 +240,7 @@ func TestEventRateStructLayoutContract(t *testing.T) {
 	m := declarations[0]
 	var signatures []string
 	offset, maxAlign := 0, 1
-	for _, decl := range strings.Split(m[1], ";") {
+	for decl := range strings.SplitSeq(m[1], ";") {
 		decl = strings.TrimSpace(decl)
 		if decl == "" {
 			continue
@@ -615,7 +615,7 @@ func TestRoutingResultLayoutParityWithKernelSource(t *testing.T) {
 		align int
 	}
 	var cFields []cField
-	for _, decl := range strings.Split(m[1], ";") {
+	for decl := range strings.SplitSeq(m[1], ";") {
 		decl = strings.TrimSpace(decl)
 		if decl == "" {
 			continue
@@ -742,7 +742,7 @@ func TestRoutingResultLayoutMatchesCCompiler(t *testing.T) {
 			t.Fatalf("run the %s C probe: %v", variant, err)
 		}
 		got := map[string]int{}
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 			name, value, ok := strings.Cut(line, " ")
 			if !ok {
 				t.Fatalf("%s C probe printed %q, want `name value`", variant, line)
@@ -793,7 +793,7 @@ func TestRoutingResultMirrorSourcesAgree(t *testing.T) {
 	m := declarations[0]
 
 	var want []string
-	for _, line := range strings.Split(m[1], "\n") {
+	for line := range strings.SplitSeq(m[1], "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue

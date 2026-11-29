@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -471,8 +472,8 @@ func (c *controlPlaneCore) DetachBpfHooks() error {
 		errs = append(errs, e)
 	}
 	// Execute in reverse order (last attached, first detached)
-	for i := len(c.bpfHookDetachFuncs) - 1; i >= 0; i-- {
-		if e := c.bpfHookDetachFuncs[i](); e != nil {
+	for _, v := range slices.Backward(c.bpfHookDetachFuncs) {
+		if e := v(); e != nil {
 			// Log but continue detaching other hooks
 			c.log.WithError(e).Warnln("[BPF] Failed to detach owned hook")
 			errs = append(errs, e)
@@ -517,8 +518,8 @@ func (c *controlPlaneCore) Close() (err error) {
 	c.deferFuncs = nil
 	c.deferMu.Unlock()
 
-	for i := len(deferFuncs) - 1; i >= 0; i-- {
-		if e := deferFuncs[i](); e != nil {
+	for _, deferFunc := range slices.Backward(deferFuncs) {
+		if e := deferFunc(); e != nil {
 			errs = append(errs, e)
 		}
 	}

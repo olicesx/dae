@@ -262,12 +262,6 @@ func (t *flowWindowTracker) intervalLocked() time.Duration {
 	if longest <= 0 {
 		return flowWindowMaxInterval
 	}
-	interval := time.Duration(longest) * time.Second / (flowWindowCapacity - 1)
-	if interval < flowWindowMinInterval {
-		interval = flowWindowMinInterval
-	}
-	if interval > flowWindowMaxInterval {
-		interval = flowWindowMaxInterval
-	}
+	interval := min(max(time.Duration(longest)*time.Second/(flowWindowCapacity-1), flowWindowMinInterval), flowWindowMaxInterval)
 	return interval
 }

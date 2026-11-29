@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +23,7 @@ func TestDialerSortKeyDistinguishesDuplicateLinks(t *testing.T) {
 	newDialer := func(tag string) *dialer.Dialer {
 		return dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option,
 			dialer.InstanceOption{DisableCheck: true},
-			&dialer.Property{Property: D.Property{Name: "a", Link: "ss://same"}, SubscriptionTag: tag})
+			&dialer.Property{Name: "a", Link: "ss://same", SubscriptionTag: tag})
 	}
 	first := newDialer("sub_a")
 	second := newDialer("sub_b")
@@ -36,7 +35,7 @@ func TestDialerSortKeyDistinguishesDuplicateLinks(t *testing.T) {
 	sameTag := func(provider string) *dialer.Dialer {
 		return dialer.NewDialerContext(context.Background(), noopAdmissionDialer{}, option,
 			dialer.InstanceOption{DisableCheck: true},
-			&dialer.Property{Property: D.Property{Name: "a", Link: "ss://same"}, SubscriptionTag: "sub", ProviderTag: provider})
+			&dialer.Property{Name: "a", Link: "ss://same", SubscriptionTag: "sub", ProviderTag: provider})
 	}
 	require.NotEqual(t, dialerSortKey(sameTag("p_a")), dialerSortKey(sameTag("p_b")))
 
@@ -54,10 +53,10 @@ func TestEgressDialersKeepJoinedKeyOrder(t *testing.T) {
 		return d
 	}
 	withoutProperty := &dialer.Dialer{}
-	prefix := newDialer(&dialer.Property{Property: D.Property{Name: "a", Link: "z"}})
-	embeddedNUL := newDialer(&dialer.Property{Property: D.Property{Name: "a\x00b", Link: "z"}})
-	subscription := newDialer(&dialer.Property{Property: D.Property{Name: "a", Link: "z"}, SubscriptionTag: "tag"})
-	otherProvider := newDialer(&dialer.Property{Property: D.Property{Name: "a", Link: "z"}, SubscriptionTag: "tag", ProviderTag: "other"})
+	prefix := newDialer(&dialer.Property{Name: "a", Link: "z"})
+	embeddedNUL := newDialer(&dialer.Property{Name: "a\x00b", Link: "z"})
+	subscription := newDialer(&dialer.Property{Name: "a", Link: "z", SubscriptionTag: "tag"})
+	otherProvider := newDialer(&dialer.Property{Name: "a", Link: "z", SubscriptionTag: "tag", ProviderTag: "other"})
 	runtime := newEgressRuntime(option.Log, nil)
 	runtime.configureResources(nil, []*dialer.Dialer{prefix, subscription, withoutProperty, otherProvider, embeddedNUL}, nil)
 	// The embedded NUL puts "b" next to the other keys' link bytes.

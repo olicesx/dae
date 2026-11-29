@@ -343,10 +343,8 @@ func TestLookupNodeIPAddrConcurrentCallers(t *testing.T) {
 
 	router := testRouter(dialer, stubSystemDNS{addr: systemAddr}, bootstrapAddr)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			addrs, err := router.lookupNodeIPAddr(context.Background(), "tcp4", "node.test")
 			if err != nil {
 				t.Errorf("lookupNodeIPAddr: %v", err)
@@ -355,7 +353,7 @@ func TestLookupNodeIPAddrConcurrentCallers(t *testing.T) {
 			if len(addrs) != 1 {
 				t.Errorf("got %d addresses, want 1", len(addrs))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

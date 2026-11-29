@@ -158,7 +158,7 @@ func TestFrameHubZeroCursorIsRejectedAfterEviction(t *testing.T) {
 	// reporting it as up to date would drop an invalidation.
 	hub := newFrameHub("instance-1", "events", 2, time.Minute, 2)
 	zero := hub.frameID(0)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		hub.publish("runtime.updated", map[string]any{})
 	}
 	if _, err := hub.open(zero, nil); err == nil {
@@ -209,7 +209,7 @@ func TestFrameHubReadyCheckpointResumes(t *testing.T) {
 	// one. Reconnecting with it must resume rather than answer the client's own
 	// checkpoint with event_cursor_expired.
 	hub := newFrameHub("instance-1", "events", 2, time.Minute, 2)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		hub.publish("runtime.updated", map[string]any{})
 	}
 	first, err := hub.open("", nil)

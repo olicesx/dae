@@ -10,7 +10,7 @@ package control
 import (
 	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,7 +36,7 @@ func bpfMapNamesFromKernelSource(t *testing.T) []string {
 	for _, match := range matches {
 		names = append(names, match[1])
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 
@@ -49,7 +49,7 @@ func assertBpfStubMapNames(t *testing.T, typeName string, typ reflect.Type, want
 			got = append(got, name)
 		}
 	}
-	sort.Strings(got)
+	slices.Sort(got)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("%s map tags differ from kern/tproxy.c\nwant: %v\n got: %v", typeName, want, got)
 	}

@@ -406,8 +406,7 @@ func matchingFlows(active []control.SessionFlowSnapshot, entries []control.Sessi
 			matched = append(matched, entry)
 		}
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	for _, entry := range slices.Backward(entries) {
 		if networkFilter != "" && entry.Network != networkFilter {
 			continue
 		}

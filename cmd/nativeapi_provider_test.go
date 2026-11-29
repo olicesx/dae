@@ -160,7 +160,7 @@ func TestAPIVersionEndpointMatchesCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("GET /api/v1/version -> %s", recorder.Body.String())
-	if commandLine := strings.SplitN(rootCmd.Version, "\n", 2)[0]; body.Engine.Version != commandLine {
+	if commandLine, _, _ := strings.Cut(rootCmd.Version, "\n"); body.Engine.Version != commandLine {
 		t.Fatalf("engine.version = %q, `dae -v` prints %q", body.Engine.Version, commandLine)
 	}
 	if body.Engine.Name != nativeapi.EngineName {

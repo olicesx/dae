@@ -98,18 +98,18 @@ func testRuntime() Runtime {
 			CounterSince: &one,
 			SampledAt:    &one,
 			Connections: Connections{
-				TCP:   uint64Ptr(1),
-				UDP:   uint64Ptr(2),
-				Total: uint64Ptr(3),
+				TCP:   new(uint64(1)),
+				UDP:   new(uint64(2)),
+				Total: new(uint64(3)),
 			},
 			Bytes: Bytes{
-				Upload:   strPtr("10"),
-				Download: strPtr("20"),
+				Upload:   new("10"),
+				Download: new("20"),
 			},
 			Rates: &Rates{
 				WindowSeconds:          1,
-				UploadBytesPerSecond:   strPtr("1"),
-				DownloadBytesPerSecond: strPtr("2"),
+				UploadBytesPerSecond:   new("1"),
+				DownloadBytesPerSecond: new("2"),
 			},
 		},
 		Process: Process{
@@ -118,9 +118,6 @@ func testRuntime() Runtime {
 		},
 	}
 }
-
-func strPtr(value string) *string    { return &value }
-func uint64Ptr(value uint64) *uint64 { return &value }
 
 func TestDiscoveryPublicAndFull(t *testing.T) {
 	server := newTestServer(t, Config{

@@ -247,8 +247,7 @@ func (trace *TraceDNS) lookup(ctx context.Context, routing *dns.Dns, query *dnsm
 // error already carries its reason; anything else is the upstream not
 // answering, or the caller's deadline ending the lookup.
 func traceExchangeReason(ctx context.Context, err error) string {
-	var terminal *traceDNSTerminal
-	if stderrors.As(err, &terminal) {
+	if terminal, ok := stderrors.AsType[*traceDNSTerminal](err); ok {
 		return terminal.reason
 	}
 	if stderrors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {

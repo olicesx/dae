@@ -175,14 +175,12 @@ func (s *Dns) CheckUpstreamsFormat() error {
 func (s *Dns) InitUpstreams(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, upstream := range s.upstream {
-		wg.Add(1)
-		go func(upstream *UpstreamResolver) {
+		wg.Go(func() {
 			_, err := upstream.GetUpstream(ctx)
 			if err != nil {
 				s.log.WithError(err).Debugln("Dns.GetUpstream")
 			}
-			wg.Done()
-		}(upstream)
+		})
 	}
 	wg.Wait()
 }

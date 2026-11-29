@@ -834,9 +834,7 @@ func raceIPAddrLookups(ctx context.Context, host string, legs []ipLookupLeg) ([]
 	results := make(chan lookupResult, len(legs))
 	var wg sync.WaitGroup
 	for i, leg := range legs {
-		wg.Add(1)
-		go func(i int, leg ipLookupLeg) {
-			defer wg.Done()
+		wg.Go(func() {
 			// Bound this leg by the shared lookup budget, derived from the
 			// race's parent context so the parent still decides first.
 			legCtx, cancelLeg := context.WithTimeout(raceCtx, ipLookupLegTimeout)
@@ -849,7 +847,7 @@ func raceIPAddrLookups(ctx context.Context, host string, legs []ipLookupLeg) ([]
 				err = fmt.Errorf("%s leg timed out after %v: %w", leg.name, ipLookupLegTimeout, err)
 			}
 			results <- lookupResult{leg: i, addrs: addrs, err: err}
-		}(i, leg)
+		})
 	}
 
 	errs := make([]error, len(legs))

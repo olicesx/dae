@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package control
 
 import (
@@ -28,16 +33,12 @@ func TestMain(m *testing.M) {
 	// loop-body entry point (`.func1.1`), which is the frame actually on top.
 	goleak.VerifyTestMain(m,
 		// PacketSnifferPool / UDP endpoint pool / AnyfromPool expiry janitors
-		// (loop body = .func1.1). Under -race the runtime name gains a
-		// constructor prefix (e.g. NewPacketSnifferPool.(*PacketSnifferPool).…),
-		// so both spellings are ignored because HasFunction is an exact map
-		// lookup.
+		// (loop body = .func1.1). Go 1.27 names a function literal the same
+		// whether or not its caller is inlined, so the constructor-prefixed
+		// spelling that -race builds used to carry no longer exists.
 		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.(*PacketSnifferPool).startJanitor.func1.1"),
-		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.NewPacketSnifferPool.(*PacketSnifferPool).startJanitor.func1.1"),
 		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.(*UdpEndpointPool).startJanitor.func1.1"),
-		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.NewUdpEndpointPool.(*UdpEndpointPool).startJanitor.func1.1"),
 		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.(*AnyfromPool).startJanitor.func1.1"),
-		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.NewAnyfromPool.(*AnyfromPool).startJanitor.func1.1"),
 		// DNS cache janitor (explicitly does NOT watch baseContext).
 		goleak.IgnoreAnyFunction("github.com/daeuniverse/dae/control.(*DnsController).startDnsCacheJanitor.func1"),
 		// Third-party goroutine-pool supervisors (ants) — background by design.

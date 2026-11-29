@@ -17,7 +17,6 @@ docs/en/configuration/dns.md:5 MD025/single-title/single-h1 Multiple top-level h
 docs/en/configuration/gaming-oriented-routing.md:72:3 MD047/single-trailing-newline Files should end with a single newline character
 docs/en/tutorials/run-on-alpine.md:3:10 MD009/no-trailing-spaces Trailing spaces [Expected: 0 or 2; Actual: 1]
 docs/en/tutorials/run-on-alpine.md:4 MD032/blanks-around-lists Lists should be surrounded by blank lines [Context: "1. Alpine Linux 3.18 or newer ..."]
-docs/fork-contract-validation.md:103:40 enhanced-proper-names Proper names should have the correct capitalization [Expected: Git; Actual: git]
 docs/remediation-aug25-27.md:350:37 enhanced-proper-names Proper names should have the correct capitalization [Expected: Git; Actual: git]
 docs/research/real-kernel-revalidation.md:103 MD032/blanks-around-lists Lists should be surrounded by blank lines [Context: "4. 分配优化（owned task/scratch/Str..."]
 docs/research/real-kernel-revalidation.md:104 MD032/blanks-around-lists Lists should be surrounded by blank lines [Context: "- 结果必须写回 `docs/research/`（防止 r..."]

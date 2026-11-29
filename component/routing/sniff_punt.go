@@ -6,9 +6,10 @@
 package routing
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/daeuniverse/dae/common/consts"
@@ -97,8 +98,8 @@ func parseSniffPuntSelector(f *config_parser.Function) *sniffPuntSelector {
 			return nil
 		}
 	}
-	sort.Strings(values)
-	values = values[:dedupeSorted(values)]
+	slices.Sort(values)
+	values = slices.Compact(values)
 	if len(values) == 0 {
 		return nil
 	}
@@ -117,17 +118,6 @@ func parseSniffPuntSingleHost(v string) (string, error) {
 		return "", err
 	}
 	return netip.PrefixFrom(addr, addr.BitLen()).String(), nil
-}
-
-func dedupeSorted(sorted []string) int {
-	out := 0
-	for i, v := range sorted {
-		if i == 0 || v != sorted[out-1] {
-			sorted[out] = v
-			out++
-		}
-	}
-	return out
 }
 
 // sniffPuntWhitelist recognizes the whitelist half of the shape:
@@ -258,8 +248,8 @@ func InferSniffPunt(rules []*config_parser.RoutingRule) ([]*config_parser.Routin
 	if len(insertions) == 0 {
 		return rules, nil
 	}
-	sort.SliceStable(insertions, func(a, b int) bool {
-		return insertions[a].before < insertions[b].before
+	slices.SortStableFunc(insertions, func(a, b insertion) int {
+		return cmp.Compare(a.before, b.before)
 	})
 	out := make([]*config_parser.RoutingRule, 0, len(rules)+len(insertions))
 	injList := make([]SniffPuntInjection, 0, len(insertions))

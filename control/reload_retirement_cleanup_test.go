@@ -44,12 +44,11 @@ func newReloadRetirementCleanupFixture(t *testing.T) *reloadRetirementCleanupFix
 		sessionManager: f.manager,
 		core:           &controlPlaneCore{},
 	}
-	f.plane.core.bpf.Store(&bpfObjects{bpfMaps: bpfMaps{
+	f.plane.core.bpf.Store(&bpfObjects{
 		ConnStateMap:      f.connState,
 		RedirectTrack:     f.redirectTrack,
 		CookiePidMap:      f.cookiePID,
-		RoutingHandoffMap: f.handoff,
-	}})
+		RoutingHandoffMap: f.handoff})
 	return f
 }
 

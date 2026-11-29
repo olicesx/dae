@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -526,10 +527,8 @@ func (s *memoryStats) cachedEbpfBytes(now time.Time) (*uint64, time.Time) {
 
 func (s *memoryStats) learnMetricsLocked(snapshot MemorySnapshot) {
 	learn := func(metric string) {
-		for _, existing := range s.metrics {
-			if existing == metric {
-				return
-			}
+		if slices.Contains(s.metrics, metric) {
+			return
 		}
 		s.metrics = append(s.metrics, metric)
 	}

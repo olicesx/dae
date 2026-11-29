@@ -26,7 +26,7 @@ func BenchmarkUdpWriteStringRoundtrip(b *testing.B) {
 	b.Run("fullcone_String", func(b *testing.B) {
 		var s string
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			s = ueFullCone.dialTargetForWrite(dst)
 		}
 		sinkString = s
@@ -34,7 +34,7 @@ func BenchmarkUdpWriteStringRoundtrip(b *testing.B) {
 	b.Run("symmetric_DialTarget", func(b *testing.B) {
 		var s string
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			s = ueSymmetric.dialTargetForWrite(dst)
 		}
 		sinkString = s
@@ -43,7 +43,7 @@ func BenchmarkUdpWriteStringRoundtrip(b *testing.B) {
 		s := dst.String()
 		var ap netip.AddrPort
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			ap, _ = netip.ParseAddrPort(s)
 		}
 		sinkAddrPort = ap
@@ -51,7 +51,7 @@ func BenchmarkUdpWriteStringRoundtrip(b *testing.B) {
 	b.Run("String_then_ParseAddrPort", func(b *testing.B) {
 		var ap netip.AddrPort
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			ap, _ = netip.ParseAddrPort(ueFullCone.dialTargetForWrite(dst))
 		}
 		sinkAddrPort = ap

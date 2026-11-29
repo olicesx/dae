@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package control
 
 import (
@@ -129,8 +134,8 @@ func TestBpfMaintenanceCleanupFollowsFreshMapHandleAdoption(t *testing.T) {
 
 	previous := &ControlPlane{}
 	successor := &ControlPlane{}
-	previous.bpfMaintenance = bindBpfMaintenanceRuntime(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: connState}}, previous)
-	successor.bpfMaintenance = bindBpfMaintenanceRuntime(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: clonedConnState}}, successor)
+	previous.bpfMaintenance = bindBpfMaintenanceRuntime(&bpfObjects{ConnStateMap: connState}, previous)
+	successor.bpfMaintenance = bindBpfMaintenanceRuntime(&bpfObjects{ConnStateMap: clonedConnState}, successor)
 	if previous.bpfMaintenance.runtime == successor.bpfMaintenance.runtime {
 		t.Fatal("pointer-distinct BPF object sets shared an event runtime")
 	}
@@ -175,8 +180,8 @@ func TestProcessFlowAdoptionRollsBackOnStaleCleanupOwner(t *testing.T) {
 			t.Errorf("close cloned conn-state map: %v", err)
 		}
 	})
-	previousBpf := &bpfObjects{bpfMaps: bpfMaps{ConnStateMap: connState}}
-	successorBpf := &bpfObjects{bpfMaps: bpfMaps{ConnStateMap: clonedConnState}}
+	previousBpf := &bpfObjects{ConnStateMap: connState}
+	successorBpf := &bpfObjects{ConnStateMap: clonedConnState}
 	manager := NewSessionManager(t.Context())
 	t.Cleanup(func() { _ = manager.Close() })
 	manager.udpBPF.Store(previousBpf)

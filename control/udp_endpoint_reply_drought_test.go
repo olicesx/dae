@@ -380,21 +380,19 @@ func TestObserveSendRateTransitionPreservesCounts(t *testing.T) {
 	// buckets so every round exercises the transition path.
 	const rounds, goroutines, perG = 20, 64, 10
 	var total int64
-	for r := 0; r < rounds; r++ {
+	for r := range rounds {
 		now := time.Now().Add(time.Duration(r+2) * udpEndpointReplyDroughtProbeWindow)
 		ue.recentWriteBucket.Store(now.Add(-udpEndpointReplyDroughtProbeWindow).UnixNano() / int64(udpEndpointReplyDroughtProbeWindow))
 		ue.recentWriteBucketWrites.Store(0)
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		for g := 0; g < goroutines; g++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range goroutines {
+			wg.Go(func() {
 				<-start
-				for i := 0; i < perG; i++ {
+				for range perG {
 					ue.observeSendRate(now, 1)
 				}
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

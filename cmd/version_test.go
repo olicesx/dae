@@ -89,7 +89,7 @@ func TestNativeAPIConfigMatchesCommandLine(t *testing.T) {
 		t.Fatalf("build metadata not wired: %#v", cfg)
 	}
 	// `dae -v` prints the same version on its first line.
-	if first := strings.SplitN(rootCmd.Version, "\n", 2)[0]; first != cfg.EngineVersion {
+	if first, _, _ := strings.Cut(rootCmd.Version, "\n"); first != cfg.EngineVersion {
 		t.Fatalf("dae -v prints %q, the API reports %q", first, cfg.EngineVersion)
 	}
 	if cfg.Listen != conf.Api.Listen || cfg.Secret != conf.Api.Secret || cfg.UI != conf.Api.UI {

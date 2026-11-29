@@ -151,10 +151,7 @@ func pageAfterExpecting[T any](items []T, keyOf func(T) string, after, expectNex
 	if expectNext != "" && (start >= len(items) || keyOf(items[start]) != expectNext) {
 		return nil, nil, nativeapi.NewAPIError(410, "snapshot_expired", "the page snapshot expired; restart the page walk")
 	}
-	end := start + limit
-	if end > len(items) {
-		end = len(items)
-	}
+	end := min(start+limit, len(items))
 	var next *string
 	if end < len(items) && end > start {
 		oldest := ""

@@ -379,7 +379,7 @@ func TestE2ERealSocks5DroughtRebuildHandsConnStateToReplacement(t *testing.T) {
 				t.Fatalf("reaped ports = %v, want %s", reaped, port1)
 			}
 			const sent = 70 // >= udpEndpointReplyDroughtMinRate * window
-			for i := 0; i < sent; i++ {
+			for i := range sent {
 				e.mustSend("dead-" + strconv.Itoa(i))
 			}
 			if e.endpoint() != ue1 {
@@ -473,7 +473,7 @@ func TestE2ERealSocks5DroughtRebuildReleasesPinWhenNoReplacementIsMade(t *testin
 		t.Fatalf("reaped ports = %v, want the session egress", reaped)
 	}
 	const sent = 70 // >= udpEndpointReplyDroughtMinRate * window
-	for i := 0; i < sent; i++ {
+	for i := range sent {
 		e.mustSend("dead-" + strconv.Itoa(i))
 	}
 	requirePinnedUDPRefs(t, manager, keys, 1, "after the silent phase")

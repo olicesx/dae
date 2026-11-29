@@ -135,8 +135,7 @@ func routingTraceError(err error) error {
 		return nativeapi.NewAPIError(http.StatusServiceUnavailable, "temporarily_unavailable", "routing trace timed out")
 	}
 	// The traced generation retired before its live lookup could finish.
-	var policyErr *control.TraceDNSPolicyError
-	if errors.As(err, &policyErr) {
+	if policyErr, ok := errors.AsType[*control.TraceDNSPolicyError](err); ok {
 		return nativeapi.NewAPIError(http.StatusServiceUnavailable, "temporarily_unavailable", policyErr.Reason)
 	}
 	return err

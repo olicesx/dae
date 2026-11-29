@@ -123,7 +123,7 @@ func geoDisplayURL(raw string) *string {
 		}
 		redactNext = geoCredentialSegment.MatchString(part)
 	}
-	return stringPointer(parsed.Scheme + "://" + parsed.Host + strings.Join(parts, "/"))
+	return new(parsed.Scheme + "://" + parsed.Host + strings.Join(parts, "/"))
 }
 
 func geoTokenLike(part string) bool {
@@ -196,7 +196,7 @@ func selectGeoDialTarget(active *runtimeGeneration, route nativeapi.GeoDataDownl
 			return geoDialTarget{}, errors.New("no usable geodata download group member")
 		}
 		result.dialer = selected
-		result.route.GroupID = stringPointer(groupIDOf(group.Name))
+		result.route.GroupID = new(groupIDOf(group.Name))
 		name := ""
 		if property := selected.Property(); property != nil {
 			name = property.Name
@@ -494,8 +494,7 @@ func requestGeoURL(ctx context.Context, client *http.Client, parsed *url.URL) (*
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			// url.Error repeats the request URL; only its cause is reported.
 			err = urlErr.Err
 		}

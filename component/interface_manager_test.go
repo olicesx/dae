@@ -38,7 +38,7 @@ func (testingWriter) Write(p []byte) (int, error) {
 func testLinkUpdate(msgType uint16, ifName string) netlink.LinkUpdate {
 	update := netlink.LinkUpdate{}
 	update.Header.Type = msgType
-	update.Link = &netlink.Device{LinkAttrs: netlink.LinkAttrs{Name: ifName}}
+	update.Link = &netlink.Device{Name: ifName}
 	return update
 }
 

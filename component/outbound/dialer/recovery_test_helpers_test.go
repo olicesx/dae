@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package dialer
 
 import (
@@ -7,7 +12,6 @@ import (
 	"time"
 
 	"github.com/daeuniverse/dae/common/consts"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/protocol/direct"
 	"github.com/sirupsen/logrus"
 )
@@ -40,7 +44,7 @@ func newNamedTestDialer(t *testing.T, name string) *Dialer {
 		},
 		InstanceOption{},
 		&Property{
-			Property: D.Property{Name: name},
+			Name: name,
 		},
 	)
 	t.Cleanup(func() {

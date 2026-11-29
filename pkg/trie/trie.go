@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"math/bits"
 	"net/netip"
-	"sort"
+	"slices"
 
 	"github.com/daeuniverse/dae/common"
 	"github.com/daeuniverse/dae/common/bitlist"
@@ -155,7 +155,7 @@ func NewTrieFromPrefixes(cidrs []netip.Prefix) (*Trie, error) {
 func NewTrie(keys []string, chars *ValidChars) (*Trie, error) {
 	// Check chars.
 	keys = common.Deduplicate(keys)
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, key := range keys {
 		for _, c := range []byte(key) {
 			if !chars.IsValidChar(c) {

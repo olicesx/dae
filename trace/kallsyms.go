@@ -9,13 +9,13 @@ package trace
 
 import (
 	"bufio"
+	"cmp"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sirupsen/logrus"
-	"golang.org/x/exp/slices"
 )
 
 type Symbol struct {
@@ -49,13 +49,11 @@ func ReadKallsyms() {
 	if err := scanner.Err(); err != nil {
 		logrus.Fatalf("failed to read /proc/kallsyms: %v", err)
 	}
-	sort.Slice(kallsyms, func(i, j int) bool {
-		return kallsyms[i].Addr < kallsyms[j].Addr
-	})
+	slices.SortFunc(kallsyms, func(a, b Symbol) int { return cmp.Compare(a.Addr, b.Addr) })
 }
 
 func NearestSymbol(addr uint64) Symbol {
-	idx, _ := slices.BinarySearchFunc(kallsyms, addr, func(x Symbol, addr uint64) int { return int(x.Addr - addr) })
+	idx, _ := slices.BinarySearchFunc(kallsyms, addr, func(x Symbol, addr uint64) int { return cmp.Compare(x.Addr, addr) })
 	if idx == len(kallsyms) {
 		return kallsyms[idx-1]
 	}

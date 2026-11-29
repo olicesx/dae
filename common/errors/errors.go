@@ -109,8 +109,7 @@ func IsNetworkUnreachable(err error) bool {
 	}
 
 	// Check syscall errors
-	var sysErr *os.SyscallError
-	if errors.As(err, &sysErr) {
+	if sysErr, ok := errors.AsType[*os.SyscallError](err); ok {
 		if errors.Is(sysErr.Err, syscall.ENETUNREACH) {
 			return true
 		}

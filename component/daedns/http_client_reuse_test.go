@@ -116,7 +116,7 @@ func TestQueryHTTPSReusesHTTP3Client(t *testing.T) {
 		},
 		httpSendFunc: func(_ context.Context, client *http.Client, _ string, _ *componentdns.Upstream, _ []byte) (*dnsmessage.Msg, error) {
 			seen = append(seen, client)
-			return &dnsmessage.Msg{MsgHdr: dnsmessage.MsgHdr{Id: 7}}, nil
+			return &dnsmessage.Msg{Id: 7}, nil
 		},
 	}
 	defer func() { _ = r.Close() }()
@@ -160,7 +160,7 @@ func TestQueryHTTPSReplacesClientOnFailureAndCloseReleasesIt(t *testing.T) {
 			if attempts == 1 {
 				return nil, net.ErrClosed
 			}
-			return &dnsmessage.Msg{MsgHdr: dnsmessage.MsgHdr{Id: 9}}, nil
+			return &dnsmessage.Msg{Id: 9}, nil
 		},
 	}
 	upstream := &componentdns.Upstream{Scheme: componentdns.UpstreamScheme_H3, Hostname: "dns.example", Port: 443, Path: "/dns-query"}

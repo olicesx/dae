@@ -42,10 +42,8 @@ func NewNormalizedRequestRoutingProgram(
 		return nil, err
 	}
 	return &NormalizedRequestRoutingProgram{
-		NormalizedProgram: routing.NormalizedProgram{
-			Rules:    dnsRules,
-			Fallback: fallback,
-		},
+		Rules:             dnsRules,
+		Fallback:          fallback,
 		SubscriptionRules: subRules,
 		NodeRules:         nodeRules,
 		SubNodeRules:      subNodeRules,

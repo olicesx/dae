@@ -83,18 +83,14 @@ func TestRequireNetkitL2WithMAC(t *testing.T) {
 	macB := net.HardwareAddr{0x0e, 0xee, 0xee, 0xee, 0xee, 0xef}
 
 	l2 := &netlink.Netkit{
-		LinkAttrs: netlink.LinkAttrs{
-			Name:         "dae0",
-			HardwareAddr: macA,
-		},
-		Mode: netlink.NETKIT_MODE_L2,
+		Name:         "dae0",
+		HardwareAddr: macA,
+		Mode:         netlink.NETKIT_MODE_L2,
 	}
 	peer := &netlink.Netkit{
-		LinkAttrs: netlink.LinkAttrs{
-			Name:         "dae0peer",
-			HardwareAddr: macB,
-		},
-		Mode: netlink.NETKIT_MODE_L2,
+		Name:         "dae0peer",
+		HardwareAddr: macB,
+		Mode:         netlink.NETKIT_MODE_L2,
 	}
 	if err := requireNetkitL2WithMAC(l2, peer); err != nil {
 		t.Fatalf("L2 pair with MACs should be accepted: %v", err)
@@ -124,7 +120,7 @@ func TestRequireNetkitL2WithMAC(t *testing.T) {
 		t.Fatal("empty MAC on peer must be rejected")
 	}
 
-	if err := requireNetkitL2WithMAC(&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "dae0"}}, peer); err == nil {
+	if err := requireNetkitL2WithMAC(&netlink.Veth{Name: "dae0"}, peer); err == nil {
 		t.Fatal("non-netkit primary must be rejected")
 	}
 }

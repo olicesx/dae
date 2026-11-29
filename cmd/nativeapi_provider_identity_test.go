@@ -11,14 +11,13 @@ import (
 
 	"github.com/daeuniverse/dae/common/subscription"
 	"github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/sirupsen/logrus"
 )
 
 func TestFindNodeByNameAndProvider(t *testing.T) {
 	option := &dialer.GlobalOption{Log: logrus.New()}
-	sub := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "edge"}, ProviderTag: "sub"})
-	inline := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "edge"}})
+	sub := newNamedDialer(option, &dialer.Property{Name: "edge", ProviderTag: "sub"})
+	inline := newNamedDialer(option, &dialer.Property{Name: "edge"})
 	t.Cleanup(func() { _ = sub.Close(); _ = inline.Close() })
 	subProvider := providerIDOf("sub")
 	nodes := []nodeInventoryEntry{

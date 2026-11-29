@@ -388,7 +388,7 @@ var socks5EgressPortSeq atomic.Int32
 
 func bindSocks5EgressSocket(t *testing.T) net.PacketConn {
 	t.Helper()
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		port := 35000 + int(socks5EgressPortSeq.Add(1))
 		pc, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err == nil {

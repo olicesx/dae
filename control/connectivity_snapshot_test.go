@@ -32,11 +32,9 @@ func newConnectivitySnapshotTestPlane(t *testing.T, mode consts.DialMode, policy
 	group := outbound.NewDialerGroup(option, "snapshot", dialers, []*dialer.Annotation{{}, {}}, outbound.DialerSelectionPolicy{Policy: policy}, func(bool, *dialer.NetworkType, bool) {})
 	t.Cleanup(func() { _ = group.Close() })
 	plane := &ControlPlane{
-		core: &controlPlaneCore{},
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			dialMode:  mode,
-			outbounds: []*outbound.DialerGroup{nil, group},
-		},
+		core:      &controlPlaneCore{},
+		dialMode:  mode,
+		outbounds: []*outbound.DialerGroup{nil, group},
 	}
 	return plane, group, dialers
 }

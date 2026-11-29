@@ -72,7 +72,9 @@ Once finished, unset `GOFLAGS` and `GOWORK` and remove the temporary validation
 directory.
 
 Run `golangci-lint run --timeout=10m --build-tags=dae_stub_ebpf` against the final
-remote pin, using a linter built with Go 1.26 or later. For lint before publication,
+remote pin, using a linter built with Go 1.27 or later: the Go 1.27 standard library
+contains generic methods, which a linter built with an older toolchain cannot
+type-check. For lint before publication,
 use an isolated copy with the local replacement in its main go.mod: linter
 package loaders do not necessarily propagate an external `-modfile` correctly.
 
@@ -100,6 +102,6 @@ as the existing exact-revision standalone fork tests. The two gates answer
 different questions: compatibility of the deployed combination and correctness
 of each fork under its own declared dependencies.
 
-QPACK interoperability tests require a git submodule corpus unavailable in its
+QPACK interoperability tests require a Git submodule corpus unavailable in its
 module zip. Keep those in the standalone gate, which initializes the submodule;
 select the QPACK root package in the consumer gate.

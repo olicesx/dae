@@ -59,10 +59,8 @@ func TestPhase0TCPDNSIngressCorpus_LegacyBaseline(t *testing.T) {
 	log := logrus.New()
 	log.SetOutput(io.Discard)
 	plane := &ControlPlane{
-		log: log,
-		controlPlaneDNSRuntime: controlPlaneDNSRuntime{
-			dnsController: ctrl,
-		},
+		log:           log,
+		dnsController: ctrl,
 	}
 
 	query := new(dnsmessage.Msg)

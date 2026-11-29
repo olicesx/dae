@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package control
 
 import (
@@ -138,13 +143,11 @@ func TestTCHookSetKernelUpdateAndRollback(t *testing.T) {
 
 	t.Run("classic_coexistence", func(t *testing.T) {
 		external := &netlink.BpfFilter{
-			FilterAttrs: netlink.FilterAttrs{
-				LinkIndex: link.Attrs().Index,
-				Parent:    netlink.HANDLE_MIN_INGRESS,
-				Handle:    netlink.MakeHandle(0x4040, 2),
-				Protocol:  unix.ETH_P_ALL,
-				Priority:  10,
-			},
+			LinkIndex:    link.Attrs().Index,
+			Parent:       netlink.HANDLE_MIN_INGRESS,
+			Handle:       netlink.MakeHandle(0x4040, 2),
+			Protocol:     unix.ETH_P_ALL,
+			Priority:     10,
 			Fd:           oldProgram.FD(),
 			Name:         "external_test",
 			DirectAction: true,

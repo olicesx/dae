@@ -600,8 +600,8 @@ func NewControlPlaneWithContextOptions(
 				_ = constructedPlane.Close()
 			} else {
 				// Fallback cleanup if plane was not yet fully constructed.
-				for i := len(deferFuncs) - 1; i >= 0; i-- {
-					_ = deferFuncs[i]()
+				for _, deferFunc := range slices.Backward(deferFuncs) {
+					_ = deferFunc()
 				}
 				_ = core.Close()
 			}
@@ -980,11 +980,11 @@ func NewControlPlaneWithContextOptions(
 			routingMatcher:      routingMatcher,
 			routingTraceMatcher: routingTraceMatcher,
 			bootstrapResolvers:  bootstrapResolvers,
+			// Kept as one nested literal: this is the state of a single
+			// routing generation, like the named runtime groups around it.
 		},
-		controlPlaneDNSRuntime: newControlPlaneDNSRuntime(buildOpts.DelayDNSListenerStart),
-		controlPlaneDatapathJanitor: controlPlaneDatapathJanitor{
-			stop: make(chan struct{}),
-		},
+		controlPlaneDNSRuntime:        newControlPlaneDNSRuntime(buildOpts.DelayDNSListenerStart),
+		stop:                          make(chan struct{}),
 		onceNetworkReady:              sync.Once{},
 		drainTracker:                  newControlPlaneDrainTracker(),
 		ctx:                           cctx,
@@ -1006,10 +1006,8 @@ func NewControlPlaneWithContextOptions(
 		mptcp:                         global.Mptcp,
 		udpRouteScopeSensitive:        builder.UsesPacketMetadataRouting(),
 		traceDnsOption:                traceDnsOption,
-		controlPlaneUDPRuntime: controlPlaneUDPRuntime{
-			failedQuicDcidCache:  newFailedQuicDcidCache(failedQuicDcidCacheMaxEntries),
-			udpDirectDispatchSem: make(chan struct{}, udpDirectDispatchConcurrency),
-		},
+		failedQuicDcidCache:           newFailedQuicDcidCache(failedQuicDcidCacheMaxEntries),
+		udpDirectDispatchSem:          make(chan struct{}, udpDirectDispatchConcurrency),
 	}
 	constructedPlane = plane
 	SetFailedQuicDcidCache(plane.failedQuicDcidCache)
@@ -3197,8 +3195,8 @@ func (c *ControlPlane) closeTail() error {
 
 	pending := c.deferFuncs
 	c.deferFuncs = nil
-	for i := len(pending) - 1; i >= 0; i-- {
-		if e := pending[i](); e != nil {
+	for _, p := range slices.Backward(pending) {
+		if e := p(); e != nil {
 			errs = append(errs, e)
 		}
 	}

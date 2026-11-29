@@ -94,10 +94,8 @@ func (c *scriptedDNSConn) WriteTo(p []byte, addr string) (int, error) {
 	}
 
 	resp := dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Id:       req.Id,
-			Response: true,
-		},
+		Id:       req.Id,
+		Response: true,
 		Question: req.Question,
 	}
 

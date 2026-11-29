@@ -15,13 +15,11 @@ import "testing"
 func TestDnsControllerOptionCarriesRuntimeTunables(t *testing.T) {
 	fixedTtl := map[string]int{"example.com.": 60}
 	plane := &ControlPlane{
-		controlPlaneDNSRuntime: controlPlaneDNSRuntime{
-			dnsFixedDomainTtl:     fixedTtl,
-			dnsOptimisticCache:    true,
-			dnsOptimisticCacheTtl: 600,
-			dnsMaxCacheSize:       65536,
-			dnsIpVersionPrefer:    4,
-		},
+		dnsFixedDomainTtl:     fixedTtl,
+		dnsOptimisticCache:    true,
+		dnsOptimisticCacheTtl: 600,
+		dnsMaxCacheSize:       65536,
+		dnsIpVersionPrefer:    4,
 	}
 
 	option := plane.dnsControllerOption()

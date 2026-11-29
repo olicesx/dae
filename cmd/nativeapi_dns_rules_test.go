@@ -83,8 +83,8 @@ func TestDnsLogSrcMatchesIPLiteral(t *testing.T) {
 func TestFlowSummaryCarriesConnectionID(t *testing.T) {
 	// The contract requires connection_id on a flow summary and defines the
 	// filter as an exact match over active and retained flows.
-	flow := control.SessionFlowHistoryEntry{}
-	flow.ID = "f_abc"
+	flow := control.SessionFlowHistoryEntry{
+		ID: "f_abc"}
 	summary := nativeFlowSummary(flow, "instance-1")
 	if summary.ConnectionID == nil || *summary.ConnectionID != connectionIDOfFlow(flow.ID) {
 		t.Fatalf("connection_id = %v, want %q", summary.ConnectionID, connectionIDOfFlow(flow.ID))

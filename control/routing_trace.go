@@ -9,7 +9,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"sort"
+	"slices"
 
 	"github.com/daeuniverse/dae/common/consts"
 )
@@ -337,7 +337,7 @@ func sortedSet(values map[string]struct{}) []string {
 	for value := range values {
 		result = append(result, value)
 	}
-	sort.Strings(result)
+	slices.Sort(result)
 	return result
 }
 

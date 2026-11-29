@@ -206,8 +206,8 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/providers/")
-	if strings.HasSuffix(rest, "/refresh") {
-		s.handleProviderRefresh(w, r, strings.TrimSuffix(rest, "/refresh"))
+	if before, ok := strings.CutSuffix(rest, "/refresh"); ok {
+		s.handleProviderRefresh(w, r, before)
 		return
 	}
 	if rest == "" || strings.Contains(rest, "/") {

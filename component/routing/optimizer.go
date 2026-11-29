@@ -6,9 +6,10 @@
 package routing
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -80,9 +81,7 @@ func (o *MergeAndSortRulesOptimizer) Optimize(rules []*config_parser.RoutingRule
 	}
 	// Sort AndFunctions by FunctionName.
 	for _, rule := range rules {
-		sort.SliceStable(rule.AndFunctions, func(i, j int) bool {
-			return rule.AndFunctions[i].Name < rule.AndFunctions[j].Name
-		})
+		slices.SortStableFunc(rule.AndFunctions, func(a, b *config_parser.Function) int { return cmp.Compare(a.Name, b.Name) })
 	}
 	// Merge singleton rules with the same outbound.
 	// NOTE: Only positive (non-inverted) functions can be safely merged.
@@ -111,26 +110,26 @@ func (o *MergeAndSortRulesOptimizer) Optimize(rules []*config_parser.RoutingRule
 		for _, function := range newRules[i].AndFunctions {
 			if function.Name == consts.Function_Ip || function.Name == consts.Function_SourceIp {
 				// Sort by IPv4, IPv6, vals.
-				sort.SliceStable(function.Params, func(i, j int) bool {
-					vi, vj := 4, 4
-					if strings.Contains(function.Params[i].Val, ":") {
-						vi = 6
+				slices.SortStableFunc(function.Params, func(a, b *config_parser.Param) int {
+					va, vb := 4, 4
+					if strings.Contains(a.Val, ":") {
+						va = 6
 					}
-					if strings.Contains(function.Params[j].Val, ":") {
-						vj = 6
+					if strings.Contains(b.Val, ":") {
+						vb = 6
 					}
-					if vi == vj {
-						return function.Params[i].Val < function.Params[j].Val
+					if va != vb {
+						return cmp.Compare(va, vb)
 					}
-					return vi < vj
+					return cmp.Compare(a.Val, b.Val)
 				})
 			} else {
 				// Sort by keys, vals.
-				sort.SliceStable(function.Params, func(i, j int) bool {
-					if function.Params[i].Key == function.Params[j].Key {
-						return function.Params[i].Val < function.Params[j].Val
+				slices.SortStableFunc(function.Params, func(a, b *config_parser.Param) int {
+					if c := cmp.Compare(a.Key, b.Key); c != 0 {
+						return c
 					}
-					return function.Params[i].Key < function.Params[j].Key
+					return cmp.Compare(a.Val, b.Val)
 				})
 			}
 		}

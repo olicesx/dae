@@ -22,7 +22,7 @@ func TestSortedSubscriptionTagsIsDeterministic(t *testing.T) {
 		"sub-a": {"node1", "node2"},
 	}
 	want := []string{"", "sub-a", "sub-b"}
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		if got := sortedSubscriptionTags(tagToNodeList); !slices.Equal(got, want) {
 			t.Fatalf("iteration %d: sortedSubscriptionTags = %v, want %v", i, got, want)
 		}

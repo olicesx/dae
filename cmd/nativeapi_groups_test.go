@@ -16,7 +16,6 @@ import (
 	"github.com/daeuniverse/dae/component/outbound/dialer"
 	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -61,8 +60,8 @@ func newMappedGroup(t *testing.T, name string, policy outbound.DialerSelectionPo
 
 func testNodeProperties() []*dialer.Property {
 	return []*dialer.Property{
-		{Property: D.Property{Name: "hk-01", Address: "hk.example:443", Protocol: "ss", Link: "ss://hk"}},
-		{Property: D.Property{Name: "jp-01", Address: "jp.example:443", Protocol: "ss", Link: "ss://jp"}},
+		{Name: "hk-01", Address: "hk.example:443", Protocol: "ss", Link: "ss://hk"},
+		{Name: "jp-01", Address: "jp.example:443", Protocol: "ss", Link: "ss://jp"},
 	}
 }
 
@@ -78,12 +77,11 @@ func TestGroupAndNodeIDsAreStable(t *testing.T) {
 
 	// A node keeps its ID as long as its link is unchanged, even if the
 	// display name changes.
-	renamed := &dialer.Property{Property: D.Property{
+	renamed := &dialer.Property{
 		Name:     "hk-renamed",
 		Address:  properties[0].Address,
 		Protocol: properties[0].Protocol,
-		Link:     properties[0].Link,
-	}}
+		Link:     properties[0].Link}
 	require.Equal(t, nodeIDOf(properties[0]), nodeIDOf(renamed))
 }
 

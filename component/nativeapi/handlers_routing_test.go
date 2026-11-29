@@ -235,7 +235,7 @@ func TestRoutingTraceRejectsOversizedAndTrailingJSON(t *testing.T) {
 func TestRoutingTraceRateLimiter(t *testing.T) {
 	now := time.Date(2026, time.January, 2, 3, 4, 0, 0, time.UTC)
 	var perPrincipal routingTraceRateLimiter
-	for i := 0; i < routingTraceRequestsPerPrincipalPerMinute; i++ {
+	for i := range routingTraceRequestsPerPrincipalPerMinute {
 		if allowed, _ := perPrincipal.allow("caller", now); !allowed {
 			t.Fatalf("request %d was unexpectedly limited", i+1)
 		}
@@ -248,7 +248,7 @@ func TestRoutingTraceRateLimiter(t *testing.T) {
 	}
 
 	var global routingTraceRateLimiter
-	for i := 0; i < routingTraceGlobalRequestsPerMinute; i++ {
+	for i := range routingTraceGlobalRequestsPerMinute {
 		if allowed, _ := global.allow(string(rune(i+1)), now); !allowed {
 			t.Fatalf("global request %d was unexpectedly limited", i+1)
 		}
@@ -260,7 +260,7 @@ func TestRoutingTraceRateLimiter(t *testing.T) {
 
 func TestRoutingTraceHandlerEnforcesRateLimit(t *testing.T) {
 	server := newRoutingTraceTestServer(t)
-	for i := 0; i < routingTraceRequestsPerPrincipalPerMinute; i++ {
+	for i := range routingTraceRequestsPerPrincipalPerMinute {
 		response := traceRequest(server, validRoutingTraceBody)
 		if response.Code != http.StatusOK {
 			t.Fatalf("request %d status = %d, want 200: %s", i+1, response.Code, response.Body.String())

@@ -22,11 +22,11 @@ func TestExtensionNamespaceIsDerivedFromEngineName(t *testing.T) {
 	if !strings.HasPrefix(EngineExtension, "x-"+EngineName) {
 		t.Fatalf("EngineExtension = %q, want x-%s", EngineExtension, EngineName)
 	}
-	field, ok := reflect.TypeOf(GroupConfig{}).FieldByName("Extension")
+	field, ok := reflect.TypeFor[GroupConfig]().FieldByName("Extension")
 	if !ok {
 		t.Fatal("GroupConfig has no Extension field")
 	}
-	name := strings.Split(field.Tag.Get("json"), ",")[0]
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 	if name != EngineExtension {
 		t.Fatalf("GroupConfig.Extension is tagged %q, want the %s member", name, EngineExtension)
 	}

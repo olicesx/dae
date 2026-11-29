@@ -315,18 +315,16 @@ func (c *DnsCache) prepackResponseBeforeStore(qname string, qtype uint16, ttl ui
 	question[0] = dnsmessage.Question{Name: qname, Qtype: qtype, Qclass: dnsmessage.ClassINET}
 
 	msg := dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Rcode:              dnsmessage.RcodeSuccess,
-			Response:           true,
-			RecursionAvailable: true,
-			RecursionDesired:   true,
-			Truncated:          false,
-		},
-		Question: question[:],
-		Answer:   c.Answer,
-		Ns:       c.NS,
-		Extra:    c.Extra,
-		Compress: true,
+		Rcode:              dnsmessage.RcodeSuccess,
+		Response:           true,
+		RecursionAvailable: true,
+		RecursionDesired:   true,
+		Truncated:          false,
+		Question:           question[:],
+		Answer:             c.Answer,
+		Ns:                 c.NS,
+		Extra:              c.Extra,
+		Compress:           true,
 	}
 
 	var (
@@ -370,13 +368,11 @@ func (c *DnsCache) prepackResponseBeforeStore(qname string, qtype uint16, ttl ui
 // Creates a new []byte slice and atomically swaps the pointer - no blocking readers.
 func (c *DnsCache) prepackResponseWithTTL(qname string, qtype uint16, ttl uint32, now time.Time) error {
 	msg := &dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Rcode:              dnsmessage.RcodeSuccess,
-			Response:           true,
-			RecursionAvailable: true,
-			RecursionDesired:   true,
-			Truncated:          false,
-		},
+		Rcode:              dnsmessage.RcodeSuccess,
+		Response:           true,
+		RecursionAvailable: true,
+		RecursionDesired:   true,
+		Truncated:          false,
 		Question: []dnsmessage.Question{
 			{Name: qname, Qtype: qtype, Qclass: dnsmessage.ClassINET},
 		},

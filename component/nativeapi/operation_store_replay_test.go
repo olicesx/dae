@@ -33,7 +33,7 @@ func TestOperationStoreReplayBeforeSideEffects(t *testing.T) {
 
 func TestOperationStoreBoundsRetainedRecords(t *testing.T) {
 	store := NewOperationStore(time.Hour, 8)
-	for i := 0; i < MaxOperationRecords+64; i++ {
+	for range MaxOperationRecords + 64 {
 		accepted, _, err := store.Accept(OperationKindReload, "scope", "")
 		if err != nil {
 			t.Fatal(err)

@@ -6,7 +6,9 @@
 package dialer
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -290,7 +292,7 @@ func (a *AliveDialerSet) SortingSnapshot() []LatencyRank {
 		})
 	}
 	a.mu.RUnlock()
-	sort.SliceStable(ranks, func(i, j int) bool { return ranks[i].Sorting < ranks[j].Sorting })
+	slices.SortStableFunc(ranks, func(a, b LatencyRank) int { return cmp.Compare(a.Sorting, b.Sorting) })
 	for i := range ranks {
 		ranks[i].Rank = i + 1
 	}

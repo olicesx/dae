@@ -264,8 +264,7 @@ func (o *nativeAPIOperations) FollowReload(operationID string, started bool, suc
 					// A provider refresh that fell back to the cached copy still
 					// completes the reload; its failure code and safe message
 					// belong on the operation, not behind result_unavailable.
-					var refreshErr *providerRefreshError
-					if errors.As(resolveErr, &refreshErr) {
+					if refreshErr, ok := errors.AsType[*providerRefreshError](resolveErr); ok {
 						safeErr = refreshErr.SafeError()
 					}
 					o.store.Fail(operationID, safeErr)

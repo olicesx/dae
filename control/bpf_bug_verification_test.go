@@ -63,8 +63,8 @@ func collectBpfTestPrograms(t *testing.T) (obj *bpftestObjects, progsets []testP
 	typeOfV := v.Type()
 	for i := 0; i < v.NumField(); i++ {
 		progname := typeOfV.Field(i).Name
-		if strings.HasPrefix(progname, "Testsetup") {
-			progid := strings.TrimPrefix(progname, "Testsetup")
+		if after, ok := strings.CutPrefix(progname, "Testsetup"); ok {
+			progid := after
 			progsets = append(progsets, testProgramSet{
 				id:     progid,
 				pktgen: v.FieldByName("Testpktgen" + progid).Interface().(*ebpf.Program),
@@ -79,8 +79,8 @@ func collectBpfTestPrograms(t *testing.T) (obj *bpftestObjects, progsets []testP
 func markAllOutboundsAlive(t *testing.T, obj *bpftestObjects) {
 	aliveVal := uint32(1)
 
-	for i := uint32(0); i < 256; i++ {
-		for j := uint32(0); j < 6; j++ {
+	for i := range uint32(256) {
+		for j := range uint32(6) {
 			ck := i*6 + j
 			if err := obj.OutboundConnectivityMap.Update(ck, aliveVal, ebpf.UpdateAny); err != nil {
 				t.Fatalf("failed to initialize outbound_connectivity_map[%d]: %v", ck, err)
@@ -127,7 +127,7 @@ func TestBpfBugs(t *testing.T) {
 			if zeroEntry == nil {
 				zeroEntry = make([]byte, obj.RoutingMap.ValueSize())
 			}
-			for i := uint32(0); i < maxMatchSetLen; i++ {
+			for i := range uint32(maxMatchSetLen) {
 				if err = obj.RoutingMap.Update(i, zeroEntry, ebpf.UpdateAny); err != nil {
 					t.Fatalf("failed to clear routing_map[%d]: %v", i, err)
 				}

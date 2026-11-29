@@ -33,12 +33,10 @@ func TestDoHForwardDNSObservesRequestContext(t *testing.T) {
 	release := make(chan struct{})
 	var sawCancel atomic.Bool
 	d := &DoH{
-		Upstream: dns.Upstream{
-			Scheme:   dns.UpstreamScheme_HTTPS,
-			Hostname: "dns.example",
-			Port:     443,
-			Path:     "/dns-query",
-		},
+		Scheme:       dns.UpstreamScheme_HTTPS,
+		Hostname:     "dns.example",
+		Port:         443,
+		Path:         "/dns-query",
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	d.clientFactory = func() *http.Client { return &http.Client{} }
@@ -81,7 +79,7 @@ func TestDoHForwardDNSObservesRequestContext(t *testing.T) {
 
 func TestDoHGetClientHasNoClientTimeout(t *testing.T) {
 	d := &DoH{
-		Upstream:     dns.Upstream{Hostname: "dns.example"},
+		Hostname:     "dns.example",
 		dialArgument: dialArgument{bestTarget: netip.MustParseAddrPort("1.1.1.1:443")},
 	}
 	client := d.getClient()

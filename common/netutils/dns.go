@@ -185,14 +185,12 @@ func resolve(ctx context.Context, d netproxy.Dialer, dns netip.AddrPort, host st
 	}
 	// Build DNS req.
 	builder := dnsmessage.Msg{
-		MsgHdr: dnsmessage.MsgHdr{
-			Id:               uint16(fastrand.Intn(math.MaxUint16 + 1)),
-			Response:         false,
-			Opcode:           0,
-			Truncated:        false,
-			RecursionDesired: true,
-			Authoritative:    false,
-		},
+		Id:               uint16(fastrand.Intn(math.MaxUint16 + 1)),
+		Response:         false,
+		Opcode:           0,
+		Truncated:        false,
+		RecursionDesired: true,
+		Authoritative:    false,
 	}
 	builder.SetQuestion(fqdn, typ)
 	b, err := builder.Pack()

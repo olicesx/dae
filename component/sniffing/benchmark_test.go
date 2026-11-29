@@ -51,8 +51,7 @@ func BenchmarkSniffer_SniffTcp_TLS(b *testing.B) {
 	// production deadline-sync read path (not the legacy async path a bare
 	// bytes.Reader forces).
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sniffer := NewStreamSniffer(newDeadlineConn(tlsStreamGoogle), 300*time.Millisecond)
 		d, _, err := sniffer.SniffTcp()
 		if err != nil {
@@ -72,8 +71,7 @@ func BenchmarkSniffer_SniffTcp_HTTP(b *testing.B) {
 	payload := []byte("GET / HTTP/1.1\r\nHost: benchmark.example.com\r\nUser-Agent: test\r\n\r\n")
 	// H8: deadlineConn SetReadDeadline routes this through deadline-sync read.
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sniffer := NewStreamSniffer(newDeadlineConn(payload), 300*time.Millisecond)
 		d, _, err := sniffer.SniffTcp()
 		if err != nil {
@@ -88,8 +86,7 @@ func BenchmarkSniffer_SniffTcp_HTTP(b *testing.B) {
 
 func BenchmarkSniffer_SniffUdp_QUIC(b *testing.B) {
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sniffer := NewPacketSniffer(QuicStream3, 300*time.Millisecond)
 		d, err := sniffer.SniffQuic()
 		if err != nil {
@@ -104,8 +101,7 @@ func BenchmarkSniffer_SniffUdp_QUIC(b *testing.B) {
 
 func BenchmarkSniffer_SniffUdp_QUICMultiPacket(b *testing.B) {
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sniffer := NewPacketSniffer(QuicStream2_1, 300*time.Millisecond)
 		_, err := sniffer.SniffQuic()
 		if err != nil && sniffer.NeedMore() {
@@ -129,8 +125,7 @@ func BenchmarkSniffHTTPHostHeader_Extended(b *testing.B) {
 			"Connection: keep-alive\r\n\r\n",
 	)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = sniffHTTPHostHeader(payload)
 	}
 }
@@ -142,16 +137,14 @@ func BenchmarkSniffHTTPHostHeader_NoHost(b *testing.B) {
 			"Accept: */*\r\n\r\n",
 	)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = sniffHTTPHostHeader(payload)
 	}
 }
 
 func BenchmarkIsLikelyQuicInitialPacket(b *testing.B) {
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		IsLikelyQuicInitialPacket(QuicStream3)
 	}
 }
@@ -160,8 +153,7 @@ func BenchmarkSniffer_SniffTcp_NotApplicable(b *testing.B) {
 	payload := []byte("this is not TLS or HTTP traffic, just random binary data that should fail quickly")
 	// H8: deadlineConn SetReadDeadline routes this through deadline-sync read.
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		sniffer := NewStreamSniffer(newDeadlineConn(payload), 50*time.Millisecond)
 		_, _, _ = sniffer.SniffTcp()
 		_ = sniffer.Close()

@@ -24,7 +24,7 @@ func TestApplyGroupConfigPatchRejectsToleranceOnNonURLTestPolicy(t *testing.T) {
 	require.Equal(t, "unsupported_value", flowAPIError(t, err).Code)
 
 	// Removing an inherited tolerance is allowed: the resulting value is null.
-	document.Config.Tolerance = intPointer(60)
+	document.Config.Tolerance = new(60)
 	_, changed, err := applyGroupConfigPatch(document, []nativeapi.GroupConfigPatchOperation{{
 		Op: "remove", Path: "/config/tolerance",
 	}})
@@ -44,8 +44,8 @@ func TestWriteGroupConfigOptionsInsertsWithoutBreakingIndentation(t *testing.T) 
 	// Only tolerance changed: check_interval must be left exactly as written, so
 	// the whole-second projection cannot turn 1500ms into 1s.
 	out, err := writeGroupConfigOptions(source, "sel", nativeapi.GroupConfig{
-		CheckInterval: intPointer(1),
-		Tolerance:     intPointer(60),
+		CheckInterval: new(1),
+		Tolerance:     new(60),
 	}, groupConfigWrite{tolerance: true})
 	require.NoError(t, err)
 	require.Equal(t, "group {\n"+

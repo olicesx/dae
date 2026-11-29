@@ -6,11 +6,12 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -206,11 +207,11 @@ func (active *nativeActiveGeneration) projectProviders(nodes []nodeInventoryEntr
 		}
 		providers = append(providers, provider)
 	}
-	sort.Slice(providers, func(i, j int) bool {
-		if providers[i].Name != providers[j].Name {
-			return providers[i].Name < providers[j].Name
+	slices.SortFunc(providers, func(a, b nativeapi.Provider) int {
+		if c := cmp.Compare(a.Name, b.Name); c != 0 {
+			return c
 		}
-		return providers[i].ID < providers[j].ID
+		return cmp.Compare(a.ID, b.ID)
 	})
 	return providers
 }
@@ -237,10 +238,7 @@ func (p *nativeAPIProvider) ListProviders(ctx context.Context, limit int, cursor
 		}
 		offset = decoded.offset
 	}
-	end := offset + limit
-	if end > len(providers) {
-		end = len(providers)
-	}
+	end := min(offset+limit, len(providers))
 	page := nativeapi.ProviderList{Providers: providers[offset:end]}
 	if end < len(providers) {
 		next := encodeNodeCursor(nodeCursor{generation: scope, offset: end})

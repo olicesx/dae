@@ -1,3 +1,8 @@
+/*
+*  SPDX-License-Identifier: AGPL-3.0-only
+*  Copyright (c) 2022-2026, daeuniverse Organization <dae@v2raya.org>
+ */
+
 package control
 
 import (
@@ -537,12 +542,11 @@ func TestTCHookPatternsDetectOnlyDualRoleInterfaces(t *testing.T) {
 func TestDualRoleTCHookProgramsUseOneCompositePerDirection(t *testing.T) {
 	l2Ingress, l2Egress := new(ebpf.Program), new(ebpf.Program)
 	l3Ingress, l3Egress := new(ebpf.Program), new(ebpf.Program)
-	objects := &bpfObjects{bpfPrograms: bpfPrograms{
+	objects := &bpfObjects{
 		TproxyWanLanIngressL2: l2Ingress,
 		TproxyWanLanIngressL3: l3Ingress,
 		TproxyLanWanEgressL2:  l2Egress,
-		TproxyLanWanEgressL3:  l3Egress,
-	}}
+		TproxyLanWanEgressL3:  l3Egress}
 
 	layer2 := selectDualRoleTCHookPrograms(objects, true)
 	if layer2.ingress != l2Ingress || layer2.egress != l2Egress {

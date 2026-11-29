@@ -8,6 +8,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -35,9 +36,7 @@ func nodeIndexWith(refs ...map[string]nodeRef) nodeIndexFunc {
 	return func() (map[string]nodeRef, error) {
 		out := map[string]nodeRef{}
 		for _, r := range refs {
-			for k, v := range r {
-				out[k] = v
-			}
+			maps.Copy(out, r)
 		}
 		return out, nil
 	}
@@ -285,9 +284,6 @@ func TestConfigDeleteNodeIsIdempotentForUnknownID(t *testing.T) {
 	}
 }
 
-// nodeStringPtr is the "value is set" form of a NodeUpdateRequest field.
-func nodeStringPtr(value string) *string { return &value }
-
 func TestUpdateNodeEntryRewritesLineInPlace(t *testing.T) {
 	text := "# keep me\nnode {\n    old: 'socks5://192.0.2.1:1080' # trailing\n    other: 'socks5://192.0.2.2:1080'\n}\n# and me\n"
 	got, ok, err := updateNodeEntry(text, "old", "new", mockLink)
@@ -356,8 +352,8 @@ func TestConfigUpdateNodeRenamesAndRelinks(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{mockNodeID(t, mockLink): {Name: "mock-01", ProviderID: inlineProviderID}})
 	outcome, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Name:   nodeStringPtr("mock-02"),
-		Link:   nodeStringPtr(relinked),
+		Name:   new("mock-02"),
+		Link:   new(relinked),
 	}, index, func(nodeID string) (any, error) { return nodeID, nil })
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +397,7 @@ func TestConfigUpdateNodeKeepsNameWhenOnlyTheLinkChanges(t *testing.T) {
 	relinked := "socks5://user:pass@192.0.2.11:1080"
 	if _, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Link:   nodeStringPtr(relinked),
+		Link:   new(relinked),
 	}, index, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +425,7 @@ func TestConfigUpdateNodeRejectsDuplicateName(t *testing.T) {
 	)
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Name:   nodeStringPtr("taken"),
+		Name:   new("taken"),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 409 || apiErr.Code != "state_conflict" {
 		t.Fatalf("got %d %s, want 409 state_conflict", apiErr.Status, apiErr.Code)
@@ -456,7 +452,7 @@ func TestConfigUpdateNodeRejectsUnsupportedLink(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{mockNodeID(t, mockLink): {Name: "mock-01", ProviderID: inlineProviderID}})
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Link:   nodeStringPtr("vless://not-a-real-node"),
+		Link:   new("vless://not-a-real-node"),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 422 || apiErr.Code != "unsupported_value" {
 		t.Fatalf("got %d %s, want 422 unsupported_value", apiErr.Status, apiErr.Code)
@@ -477,7 +473,7 @@ func TestConfigUpdateNodeRejectsProviderOwnedNode(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{"n_sub": {Name: "sub-01", ProviderID: "p_abc"}})
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: "n_sub",
-		Name:   nodeStringPtr("sub-02"),
+		Name:   new("sub-02"),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 404 || apiErr.Code != "capability_not_supported" {
 		t.Fatalf("got %d %s, want 404 capability_not_supported", apiErr.Status, apiErr.Code)
@@ -511,7 +507,7 @@ func TestConfigUpdateNodeRejectsALinkAnotherInlineNodeUses(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{mockNodeID(t, mockLink): {Name: "mock-01", ProviderID: inlineProviderID}})
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Link:   nodeStringPtr(other),
+		Link:   new(other),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 409 || apiErr.Code != "state_conflict" {
 		t.Fatalf("got %d %s, want 409 state_conflict", apiErr.Status, apiErr.Code)
@@ -540,7 +536,7 @@ func TestConfigUpdateNodeRejectsALinkAnotherNodeUses(t *testing.T) {
 	)
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Link:   nodeStringPtr(taken),
+		Link:   new(taken),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 409 || apiErr.Code != "state_conflict" {
 		t.Fatalf("got %d %s, want 409 state_conflict", apiErr.Status, apiErr.Code)
@@ -555,7 +551,7 @@ func TestConfigUpdateNodeChecksTheNodeBeforeItsValues(t *testing.T) {
 
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: "n_missing",
-		Link:   nodeStringPtr("vless://not-a-real-node"),
+		Link:   new("vless://not-a-real-node"),
 	}, emptyNodeIndex, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 404 || apiErr.Code != "resource_not_found" {
 		t.Fatalf("got %d %s, want 404 resource_not_found", apiErr.Status, apiErr.Code)
@@ -569,7 +565,7 @@ func TestConfigUpdateNodeUnknownIDIs404(t *testing.T) {
 
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: "n_missing",
-		Name:   nodeStringPtr("mock-02"),
+		Name:   new("mock-02"),
 	}, emptyNodeIndex, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 404 || apiErr.Code != "resource_not_found" {
 		t.Fatalf("got %d %s, want 404 resource_not_found", apiErr.Status, apiErr.Code)
@@ -586,7 +582,7 @@ func TestConfigUpdateNodeWithoutAFileLineIs409(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{"n_stale": {Name: "ghost", ProviderID: inlineProviderID}})
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: "n_stale",
-		Name:   nodeStringPtr("ghost-2"),
+		Name:   new("ghost-2"),
 	}, index, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 409 || apiErr.Code != "state_conflict" {
 		t.Fatalf("got %d %s, want 409 state_conflict", apiErr.Status, apiErr.Code)
@@ -607,8 +603,8 @@ func TestConfigUpdateNodeNoOpWritesNothing(t *testing.T) {
 	index := nodeIndexWith(map[string]nodeRef{mockNodeID(t, mockLink): {Name: "mock-01", ProviderID: inlineProviderID}})
 	outcome, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Name:   nodeStringPtr("mock-01"),
-		Link:   nodeStringPtr(mockLink),
+		Name:   new("mock-01"),
+		Link:   new(mockLink),
 	}, index, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -639,7 +635,7 @@ func TestConfigUpdateNodeReplaysAfterTheNodeIDChanges(t *testing.T) {
 	newLink := "socks5://user:pass@192.0.2.11:1080"
 	first, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID:         mockNodeID(t, mockLink),
-		Link:           nodeStringPtr(newLink),
+		Link:           new(newLink),
 		IdempotencyKey: "patch-key",
 	}, index, func(nodeID string) (any, error) { return nodeID, nil })
 	if err != nil {
@@ -655,7 +651,7 @@ func TestConfigUpdateNodeReplaysAfterTheNodeIDChanges(t *testing.T) {
 	replayedIndex := nodeIndexWith(map[string]nodeRef{mockNodeID(t, newLink): {Name: "mock-01", ProviderID: inlineProviderID}})
 	second, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID:         mockNodeID(t, mockLink),
-		Link:           nodeStringPtr(newLink),
+		Link:           new(newLink),
 		IdempotencyKey: "patch-key",
 	}, replayedIndex, func(nodeID string) (any, error) { return nodeID, nil })
 	if err != nil {
@@ -675,7 +671,7 @@ func TestConfigUpdateNodeRequiresWritesEnabled(t *testing.T) {
 
 	_, err := e.UpdateNode(context.Background(), nativeapi.NodeUpdateRequest{
 		NodeID: mockNodeID(t, mockLink),
-		Name:   nodeStringPtr("mock-02"),
+		Name:   new("mock-02"),
 	}, emptyNodeIndex, nil)
 	if apiErr := flowAPIError(t, err); apiErr.Status != 404 || apiErr.Code != "capability_not_supported" {
 		t.Fatalf("got %d %s, want 404 capability_not_supported", apiErr.Status, apiErr.Code)
@@ -892,7 +888,7 @@ func TestConfigNodeWriteRejectsStaleIdentity(t *testing.T) {
 			}
 			var err error
 			if method == "update" {
-				_, err = e.UpdateNode(t.Context(), nativeapi.NodeUpdateRequest{NodeID: oldID, Name: nodeStringPtr("renamed")}, index, nil)
+				_, err = e.UpdateNode(t.Context(), nativeapi.NodeUpdateRequest{NodeID: oldID, Name: new("renamed")}, index, nil)
 			} else {
 				_, err = e.DeleteNode(t.Context(), nativeapi.NodeDeleteRequest{NodeID: oldID}, index, nil)
 			}

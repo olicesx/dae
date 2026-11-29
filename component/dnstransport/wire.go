@@ -48,9 +48,9 @@ func SendHTTPDNS(ctx context.Context, client *http.Client, target string, upstre
 	}
 	wire := append([]byte(nil), data...)
 	binary.BigEndian.PutUint16(wire[0:2], 0)
-	q := serverURL.Query()
-	q.Set("dns", base64.RawURLEncoding.EncodeToString(wire))
-	serverURL.RawQuery = q.Encode()
+	// The base64 URL alphabet is never percent-escaped, so the query is one
+	// parameter that needs no url.Values round trip.
+	serverURL.RawQuery = "dns=" + base64.RawURLEncoding.EncodeToString(wire)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, serverURL.String(), nil)
 	if err != nil {

@@ -234,11 +234,11 @@ func updateNodeEntry(text, oldName, newName, link string) (string, bool, error) 
 func rewriteNodeLine(line, name, quoted string) string {
 	trimmed := strings.TrimLeft(line, " \t")
 	indent := line[:len(line)-len(trimmed)]
-	colon := strings.Index(trimmed, ":")
-	if colon < 0 {
+	_, after, ok := strings.Cut(trimmed, ":")
+	if !ok {
 		return line
 	}
-	rest := trimmed[colon+1:]
+	rest := after
 	valueStart := len(rest) - len(strings.TrimLeft(rest, " \t"))
 	return indent + name + ":" + rest[:valueStart] + quoted + nodeValueTail(rest[valueStart:])
 }
@@ -288,7 +288,7 @@ func nodeLinkOf(text, name string) (string, bool) {
 	if closeIdx < 0 {
 		return "", false
 	}
-	for _, line := range strings.Split(text[open+1:closeIdx], "\n") {
+	for line := range strings.SplitSeq(text[open+1:closeIdx], "\n") {
 		if key, ok := nodeLineKey(line); ok && key == name {
 			return nodeLineValue(line)
 		}
@@ -302,11 +302,11 @@ func nodeLineValue(line string) (string, bool) {
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 		return "", false
 	}
-	colon := strings.Index(trimmed, ":")
-	if colon < 0 {
+	_, after, ok := strings.Cut(trimmed, ":")
+	if !ok {
 		return "", false
 	}
-	rest := strings.TrimLeft(trimmed[colon+1:], " \t")
+	rest := strings.TrimLeft(after, " \t")
 	if rest == "" {
 		return "", false
 	}
@@ -396,7 +396,7 @@ func inlineNodeNames(text string) map[string]bool {
 	if closeIdx < 0 {
 		return names
 	}
-	for _, line := range strings.Split(text[open+1:closeIdx], "\n") {
+	for line := range strings.SplitSeq(text[open+1:closeIdx], "\n") {
 		if key, ok := nodeLineKey(line); ok {
 			names[key] = true
 		}
@@ -418,7 +418,7 @@ func inlineNodeLinks(text string) map[string]string {
 	if closeIdx < 0 {
 		return links
 	}
-	for _, line := range strings.Split(text[open+1:closeIdx], "\n") {
+	for line := range strings.SplitSeq(text[open+1:closeIdx], "\n") {
 		name, ok := nodeLineKey(line)
 		if !ok {
 			continue

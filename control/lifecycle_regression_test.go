@@ -21,7 +21,6 @@ import (
 	"github.com/cilium/ebpf"
 	componentdns "github.com/daeuniverse/dae/component/dns"
 	componentdialer "github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/miekg/dns"
 	"github.com/sirupsen/logrus"
@@ -147,9 +146,8 @@ func (c *lifecycleDeadlineConn) SetWriteDeadline(t time.Time) error {
 // lifecycleTestDialer builds a concrete dialer so egress runtimes under test
 // exercise real resourceMode refcounting.
 func lifecycleTestDialer(name string) *componentdialer.Dialer {
-	prop := &componentdialer.Property{Property: D.Property{
-		Name: name, Protocol: "shadowsocks", Link: "ss://" + name, Address: name + ":443",
-	}}
+	prop := &componentdialer.Property{
+		Name: name, Protocol: "shadowsocks", Link: "ss://" + name, Address: name + ":443"}
 	return componentdialer.NewDialerContext(context.Background(),
 		&errorDialer{err: stderrors.New("unused")},
 		&componentdialer.GlobalOption{Log: discardLogger(), CheckInterval: time.Hour},
@@ -372,7 +370,7 @@ func TestLazyConnPoolCloseDuringLazyInit(t *testing.T) {
 func TestReleaseFlowDeleteHonorsSameTupleRepins(t *testing.T) {
 	connState := newJanitorTestMap(t, "conn_state_map")
 	manager := NewSessionManager(context.Background())
-	manager.udpBPF.Store(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: connState}})
+	manager.udpBPF.Store(&bpfObjects{ConnStateMap: connState})
 	d := lifecycleTestDialer("pin-race")
 	rt := lifecycleTestRuntime(d)
 	dst := netip.MustParseAddrPort("198.51.100.40:443")
@@ -429,7 +427,7 @@ func TestReleaseFlowDeleteHonorsSameTupleRepins(t *testing.T) {
 func TestReleaseFlowSameTupleHammer(t *testing.T) {
 	connState := newJanitorTestMap(t, "conn_state_map")
 	manager := NewSessionManager(context.Background())
-	manager.udpBPF.Store(&bpfObjects{bpfMaps: bpfMaps{ConnStateMap: connState}})
+	manager.udpBPF.Store(&bpfObjects{ConnStateMap: connState})
 	d := lifecycleTestDialer("pin-hammer")
 	rt := lifecycleTestRuntime(d)
 	dst := netip.MustParseAddrPort("198.51.100.40:443")

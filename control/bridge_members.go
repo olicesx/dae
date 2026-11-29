@@ -6,7 +6,8 @@
 package control
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 
 	"github.com/vishvananda/netlink"
 )
@@ -34,7 +35,7 @@ func selectBridgePorts(bridgeIndex int, links []bridgeLinkInfo) []bridgeLinkInfo
 		}
 		ports = append(ports, link)
 	}
-	sort.Slice(ports, func(i, j int) bool { return ports[i].name < ports[j].name })
+	slices.SortFunc(ports, func(a, b bridgeLinkInfo) int { return cmp.Compare(a.name, b.name) })
 	return ports
 }
 

@@ -6,9 +6,10 @@
 package control
 
 import (
+	"cmp"
 	stderrors "errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -182,14 +183,14 @@ func (c *ControlPlane) tcHookAttachments() []EbpfAttachmentSnapshot {
 			attachments = append(attachments, attachment)
 		}
 	}
-	sort.Slice(attachments, func(i, j int) bool {
-		if attachments[i].Interface != attachments[j].Interface {
-			return attachments[i].Interface < attachments[j].Interface
+	slices.SortFunc(attachments, func(a, b EbpfAttachmentSnapshot) int {
+		if c := cmp.Compare(a.Interface, b.Interface); c != 0 {
+			return c
 		}
-		if attachments[i].Direction != attachments[j].Direction {
-			return attachments[i].Direction < attachments[j].Direction
+		if c := cmp.Compare(a.Direction, b.Direction); c != 0 {
+			return c
 		}
-		return attachments[i].Name < attachments[j].Name
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return attachments
 }

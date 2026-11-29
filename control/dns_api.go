@@ -6,12 +6,13 @@
 package control
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	stderrors "errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -200,14 +201,14 @@ func (c *DnsController) DnsCacheEntries() []DnsCacheEntrySnapshot {
 		})
 		return true
 	})
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].Domain != entries[j].Domain {
-			return entries[i].Domain < entries[j].Domain
+	slices.SortFunc(entries, func(a, b DnsCacheEntrySnapshot) int {
+		if c := cmp.Compare(a.Domain, b.Domain); c != 0 {
+			return c
 		}
-		if entries[i].QType != entries[j].QType {
-			return entries[i].QType < entries[j].QType
+		if c := cmp.Compare(a.QType, b.QType); c != 0 {
+			return c
 		}
-		return entries[i].ID < entries[j].ID
+		return cmp.Compare(a.ID, b.ID)
 	})
 	return entries
 }

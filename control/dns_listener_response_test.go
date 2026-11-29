@@ -64,8 +64,8 @@ func TestDNSListenerResponseSize(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, controller.Close()) })
 				plane := &ControlPlane{
-					ctx:                    context.Background(),
-					controlPlaneDNSRuntime: controlPlaneDNSRuntime{dnsController: controller},
+					ctx:           context.Background(),
+					dnsController: controller,
 				}
 				listener, err := NewDNSListener(logger, "127.0.0.1:5353", plane)
 				require.NoError(t, err)

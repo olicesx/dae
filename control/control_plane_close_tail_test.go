@@ -41,7 +41,7 @@ func TestCloseTailReleasesReloadSatellites(t *testing.T) {
 	plane.muRealDomainSet.Lock()
 	plane.realDomainSet = make(map[string]struct{}, realDomainSetCapacity)
 	plane.realDomainOrd = make([]string, 0, realDomainSetCapacity)
-	for i := 0; i < realDomainSetCapacity; i++ {
+	for i := range realDomainSetCapacity {
 		domain := fmt.Sprintf("gen-%d.example", i)
 		plane.realDomainSet[domain] = struct{}{}
 		plane.realDomainOrd = append(plane.realDomainOrd, domain)

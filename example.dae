@@ -26,7 +26,8 @@ global {
     # iptables tproxy rules.
     tproxy_port_protect: true
 
-    # Set non-zero value to enable pprof.
+    # Set non-zero value to enable pprof on the loopback interface. Builds made with Go 1.27 or later
+    # also serve the goroutineleak profile there; see docs/en/troubleshooting.md.
     pprof_port: 0
 
     # Maximum entries for the shared TCP/UDP eBPF connection-state map.

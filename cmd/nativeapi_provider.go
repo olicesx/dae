@@ -141,18 +141,18 @@ func (p *nativeAPIProvider) SnapshotRuntime(ctx context.Context, detail string) 
 			CounterSince: formatTime(counterSince),
 			SampledAt:    formatTime(stats.UpdatedAt),
 			Connections: nativeapi.Connections{
-				TCP:   uint64Pointer(uint64(stats.ActiveConnections)),
-				UDP:   uint64Pointer(uint64(stats.UDPSessions)),
-				Total: uint64Pointer(uint64(stats.ActiveConnections + stats.UDPSessions)),
+				TCP:   new(uint64(stats.ActiveConnections)),
+				UDP:   new(uint64(stats.UDPSessions)),
+				Total: new(uint64(stats.ActiveConnections + stats.UDPSessions)),
 			},
 			Bytes: nativeapi.Bytes{
-				Upload:   stringPointer(strconv.FormatUint(stats.UploadTotal, 10)),
-				Download: stringPointer(strconv.FormatUint(stats.DownloadTotal, 10)),
+				Upload:   new(strconv.FormatUint(stats.UploadTotal, 10)),
+				Download: new(strconv.FormatUint(stats.DownloadTotal, 10)),
 			},
 			Rates: &nativeapi.Rates{
 				WindowSeconds:          1,
-				UploadBytesPerSecond:   stringPointer(strconv.FormatUint(stats.UploadRate, 10)),
-				DownloadBytesPerSecond: stringPointer(strconv.FormatUint(stats.DownloadRate, 10)),
+				UploadBytesPerSecond:   new(strconv.FormatUint(stats.UploadRate, 10)),
+				DownloadBytesPerSecond: new(strconv.FormatUint(stats.DownloadRate, 10)),
 			},
 		},
 		Process: nativeapi.Process{
@@ -203,14 +203,6 @@ func nonEmptyString(value string) *string {
 	if value == "" {
 		return nil
 	}
-	return &value
-}
-
-func stringPointer(value string) *string {
-	return &value
-}
-
-func uint64Pointer(value uint64) *uint64 {
 	return &value
 }
 

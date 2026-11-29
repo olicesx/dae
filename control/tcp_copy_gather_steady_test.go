@@ -155,7 +155,7 @@ func TestRelaySteadyGatherInteractiveOneWritePerRecord(t *testing.T) {
 	src := &fakeRelaySrc{}
 	dst := &fakeRelayDst{}
 	go func() {
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			time.Sleep(2 * time.Millisecond)
 			src.queue(rec(1024, byte('a'+i)))
 		}

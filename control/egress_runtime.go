@@ -355,11 +355,11 @@ func (r *egressRuntime) runActions(actions egressRuntimeActions) error {
 			}
 		}
 	}
-	for i := len(actions.cleanup) - 1; i >= 0; i-- {
-		if actions.cleanup[i] == nil {
+	for _, v := range slices.Backward(actions.cleanup) {
+		if v == nil {
 			continue
 		}
-		if err := actions.cleanup[i](); err != nil {
+		if err := v(); err != nil {
 			errs = append(errs, err)
 		}
 	}

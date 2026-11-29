@@ -29,7 +29,7 @@ func (g *geoDataService) GeoDataSettingsCapabilities() *nativeapi.GeoDataSetting
 	}
 	return &nativeapi.GeoDataSettingsCapabilities{
 		MaxURLs: geoMaxURLs, MinIntervalHours: geoMinIntervalHours, MaxIntervalHours: geoMaxIntervalHours,
-		DefaultHours: geoDefaultHours, Checksum: stringPointer("sha256sum"),
+		DefaultHours: geoDefaultHours, Checksum: new("sha256sum"),
 	}
 }
 

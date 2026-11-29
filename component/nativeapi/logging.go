@@ -6,6 +6,7 @@
 package nativeapi
 
 import (
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -188,9 +189,7 @@ func (s *Server) logRequest(recorder *responseRecorder, r *http.Request, started
 	if recorder.errorCode != "" {
 		fields["error_code"] = recorder.errorCode
 	}
-	for key, value := range uiLogFields(r, status) {
-		fields[key] = value
-	}
+	maps.Copy(fields, uiLogFields(r, status))
 	switch {
 	case status >= http.StatusInternalServerError:
 		s.refused.Add(1)

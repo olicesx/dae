@@ -112,7 +112,7 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 		writeError(w, requestIDFromContext(r.Context()), http.StatusForbidden, codePermissionDenied, "method is not allowed")
 		return
 	}
-	for _, requested := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
+	for requested := range strings.SplitSeq(r.Header.Get("Access-Control-Request-Headers"), ",") {
 		name := strings.ToLower(strings.TrimSpace(requested))
 		if name == "" {
 			continue

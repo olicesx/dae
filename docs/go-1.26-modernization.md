@@ -8,6 +8,11 @@ Toolchain at the time of writing: `go1.26.10`, module directive `go 1.26.10`
 (the floor was raised from `go 1.26.0` for CVE-2026-111943, the `crypto/x509`
 release that distrusts the compromised eMudhra intermediates).
 
+Several statements below are superseded by the Go 1.27 toolchain pass, which raised
+the module floor to `go 1.27.4`; see [go-1.27-modernization.md](go-1.27-modernization.md)
+for the current toolchain pins, the graduated goroutine leak profile, and the
+JSON v2 default.
+
 ## What the toolchain changed
 
 Go 1.26 turns `go fix` into the modernizer driver (`go tool fix help` lists the

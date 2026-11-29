@@ -453,7 +453,7 @@ func (s *sniLearning) sweep(now time.Time) {
 
 	for _, op := range ops {
 		active := s.core.routingEpochSlot.Load()
-		for slot := uint32(0); slot < routingEpochSlotCount; slot++ {
+		for slot := range uint32(routingEpochSlotCount) {
 			s.core.domainRoutingProjectionMu[slot].Lock()
 			if op.hasOwner && slot == active && s.policyEpoch == s.core.routingEpochPolicyEpoch.Load() {
 				merged := op.merged

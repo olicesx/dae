@@ -510,14 +510,12 @@ func newTraceDNSTestPlane(t *testing.T, fallback string, rules ...*config_parser
 	direct := dialer.NewDialerContext(context.Background(), base, option, dialer.InstanceOption{DisableCheck: true}, property)
 	t.Cleanup(func() { _ = direct.Close() })
 	plane := &ControlPlane{
-		controlPlaneGenerationState: controlPlaneGenerationState{
-			routingMatcher:      matcher,
-			routingTraceMatcher: matcher,
-			routingRules:        snapshots,
-			routingFallback:     fallbackSelector{Outbound: fallback},
-			outbounds:           []*outbound.DialerGroup{consts.OutboundDirect: nil},
-		},
-		traceDnsOption: option,
+		routingMatcher:      matcher,
+		routingTraceMatcher: matcher,
+		routingRules:        snapshots,
+		routingFallback:     fallbackSelector{Outbound: fallback},
+		outbounds:           []*outbound.DialerGroup{consts.OutboundDirect: nil},
+		traceDnsOption:      option,
 	}
 	plane.outbounds[consts.OutboundDirect] = outbound.NewDialerGroup(option, consts.OutboundDirect.String(),
 		[]*dialer.Dialer{direct}, nil,

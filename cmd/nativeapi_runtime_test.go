@@ -14,22 +14,20 @@ import (
 	"github.com/daeuniverse/dae/control"
 )
 
-func uint64Ptr(value uint64) *uint64 { return &value }
-
 func TestNativeAPIMemoryMapping(t *testing.T) {
 	observed := time.Unix(1700000000, 0).UTC()
 	snapshot := control.MemorySnapshot{
 		ObservedAt: observed,
-		RSSBytes:   uint64Ptr(1024),
+		RSSBytes:   new(uint64(1024)),
 		Cgroup: &control.CgroupMemorySnapshot{
 			Scope:        "service",
-			CurrentBytes: uint64Ptr(2048),
+			CurrentBytes: new(uint64(2048)),
 			LimitBytes:   nil,
 			Events: &control.CgroupMemoryEvents{
-				OOMKill: uint64Ptr(3),
+				OOMKill: new(uint64(3)),
 			},
 		},
-		Kernel: &control.KernelMemorySnapshot{EbpfBytes: uint64Ptr(4096), SampledAt: observed},
+		Kernel: &control.KernelMemorySnapshot{EbpfBytes: new(uint64(4096)), SampledAt: observed},
 	}
 
 	memory := nativeAPIMemory(snapshot)
@@ -72,7 +70,7 @@ func TestNativeAPIEbpfDetailMapping(t *testing.T) {
 			{Name: "wan_egress", Kind: "other", Hook: "dae-netns", Direction: "egress", State: "attached"},
 		},
 		ConnStateOccupancy: &control.MapOccupancySnapshot{
-			Occupancy:      uint64Ptr(12),
+			Occupancy:      new(uint64(12)),
 			Capacity:       100,
 			OccupancyKnown: true,
 		},

@@ -43,11 +43,11 @@ func TestPerPacketCountersArePercpu(t *testing.T) {
 		t.Fatalf("read kernel source: %v", err)
 	}
 	source := string(raw)
-	start := strings.Index(source, "bpf_stats_map SEC(\".maps\")")
-	if start < 0 {
+	before, _, ok := strings.Cut(source, "bpf_stats_map SEC(\".maps\")")
+	if !ok {
 		t.Fatal("bpf_stats_map not found")
 	}
-	declaration := source[:start]
+	declaration := before
 	blockStart := strings.LastIndex(declaration, "struct {")
 	if blockStart < 0 {
 		t.Fatal("bpf_stats_map declaration not found")

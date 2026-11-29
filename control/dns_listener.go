@@ -292,9 +292,9 @@ func parseDNSListenerAddrPort(raw string, preferV6 bool) (netip.AddrPort, error)
 		return netip.AddrPort{}, err
 	}
 
-	if i := strings.LastIndex(host, "%"); i >= 0 {
-		// Strip IPv6 zone suffix, netip.ParseAddr does not accept zones.
-		host = host[:i]
+	// Drop an IPv6 zone suffix: the listener address is used without an interface scope.
+	if before, _, found := strings.CutLast(host, "%"); found {
+		host = before
 	}
 
 	if host == "" || host == "*" {
@@ -433,8 +433,9 @@ func (h *dnsHandler) ServeDNS(w dnsmessage.ResponseWriter, r *dnsmessage.Msg) {
 		return
 	}
 
-	if i := strings.LastIndex(host, "%"); i >= 0 {
-		host = host[:i]
+	// Drop an IPv6 zone suffix: the client address is used without an interface scope.
+	if before, _, found := strings.CutLast(host, "%"); found {
+		host = before
 	}
 
 	clientIP, err := netip.ParseAddr(host)

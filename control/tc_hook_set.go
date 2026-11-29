@@ -6,10 +6,11 @@
 package control
 
 import (
+	"cmp"
 	stderrors "errors"
 	"fmt"
 	"maps"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -108,13 +109,11 @@ func (s tcHookSpec) attachType() ebpf.AttachType {
 
 func (s tcHookSpec) filter() *netlink.BpfFilter {
 	return &netlink.BpfFilter{
-		FilterAttrs: netlink.FilterAttrs{
-			LinkIndex: s.Ifindex,
-			Parent:    s.parent(),
-			Handle:    s.Handle,
-			Protocol:  unix.ETH_P_ALL,
-			Priority:  s.Priority,
-		},
+		LinkIndex:    s.Ifindex,
+		Parent:       s.parent(),
+		Handle:       s.Handle,
+		Protocol:     unix.ETH_P_ALL,
+		Priority:     s.Priority,
 		Fd:           s.Program.FD(),
 		Name:         s.Name,
 		DirectAction: true,
@@ -805,18 +804,17 @@ func sortedTCHookKeys(specs map[tcHookKey]tcHookSpec, reverse bool) []tcHookKey 
 	for key := range specs {
 		keys = append(keys, key)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		left, right := keys[i], keys[j]
-		switch {
-		case left.group.scope != right.group.scope:
-			return left.group.scope < right.group.scope
-		case left.group.ifindex != right.group.ifindex:
-			return left.group.ifindex < right.group.ifindex
-		case left.group.direction != right.group.direction:
-			return left.group.direction < right.group.direction
-		default:
-			return left.priority < right.priority
+	slices.SortFunc(keys, func(left, right tcHookKey) int {
+		if c := cmp.Compare(left.group.scope, right.group.scope); c != 0 {
+			return c
 		}
+		if c := cmp.Compare(left.group.ifindex, right.group.ifindex); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(left.group.direction, right.group.direction); c != 0 {
+			return c
+		}
+		return cmp.Compare(left.priority, right.priority)
 	})
 	if reverse {
 		for left, right := 0, len(keys)-1; left < right; left, right = left+1, right-1 {

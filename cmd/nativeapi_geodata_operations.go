@@ -93,8 +93,7 @@ func safeGeoUpdateError(err error) *nativeapi.SafeError {
 	if err == nil {
 		return nil
 	}
-	var updateErr *geoUpdateError
-	if errors.As(err, &updateErr) {
+	if updateErr, ok := errors.AsType[*geoUpdateError](err); ok {
 		return &nativeapi.SafeError{Code: updateErr.code, Message: updateErr.message}
 	}
 	return &nativeapi.SafeError{Code: "update_failed", Message: "Geodata update could not be completed."}

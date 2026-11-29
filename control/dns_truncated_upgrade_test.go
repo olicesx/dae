@@ -324,10 +324,8 @@ func runTCPDNSIngressQuery(t *testing.T, ctrl *DnsController, queryName string, 
 	log := logrus.New()
 	log.SetOutput(io.Discard)
 	plane := &ControlPlane{
-		log: log,
-		controlPlaneDNSRuntime: controlPlaneDNSRuntime{
-			dnsController: ctrl,
-		},
+		log:           log,
+		dnsController: ctrl,
 	}
 	resetActiveControlPlanePublicationForTest(t)
 	plane.publishActiveControlPlane()

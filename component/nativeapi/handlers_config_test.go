@@ -332,7 +332,7 @@ func (p *fakeConfigCreator) CreateConfigSource(_ context.Context, req CreateConf
 }
 
 func TestConfigCreateAcceptsDoonaRequest(t *testing.T) {
-	provider := &fakeConfigCreator{fakeConfigProvider: fakeConfigProvider{caps: writableCaps()}}
+	provider := &fakeConfigCreator{caps: writableCaps()}
 	provider.caps.Create = true
 	server := newConfigServer(t, provider)
 	response := doConfigRequest(server, http.MethodPost, configSourcesPath, `{"path":"config.d/extra.dae","content":""}`, map[string]string{"Idempotency-Key": "doona-key"})
@@ -372,7 +372,7 @@ func TestConfigCreateRequestErrors(t *testing.T) {
 			caps := writableCaps()
 			caps.Create = !tc.unavailable
 			caps.Writable = !tc.readonly
-			provider := &fakeConfigCreator{fakeConfigProvider: fakeConfigProvider{caps: caps}}
+			provider := &fakeConfigCreator{caps: caps}
 			server := newConfigServer(t, provider)
 			server.cfg.MaxJSONBodyBytes = 128
 			headers := map[string]string{}
@@ -391,7 +391,7 @@ func TestConfigCreatePreservesProviderDiagnostics(t *testing.T) {
 	caps := writableCaps()
 	caps.Create = true
 	provider := &fakeConfigCreator{
-		fakeConfigProvider: fakeConfigProvider{caps: caps},
+		caps: caps,
 		err: &APIError{Status: 422, Code: codeUnsupportedValue, Message: "not included", Details: map[string]any{
 			"diagnostics": []ConfigDiagnostic{{Level: "error", SourceID: "src_main", Code: "source-not-included", Message: "No include pattern loads this path."}},
 		}},

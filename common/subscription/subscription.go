@@ -85,7 +85,7 @@ func isShareLinkLine(line string) bool {
 	// rejecting the line outright. Without this, every named node disappeared
 	// from a plaintext subscription.
 	schemeStart := 0
-	for j := 0; j < i; j++ {
+	for j := range i {
 		if line[j] == ':' {
 			schemeStart = j + 1
 		}

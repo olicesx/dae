@@ -13,7 +13,6 @@ import (
 	"github.com/daeuniverse/dae/component/nativeapi"
 	"github.com/daeuniverse/dae/component/outbound"
 	"github.com/daeuniverse/dae/component/outbound/dialer"
-	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +20,7 @@ import (
 func healthTestDialer(t testing.TB) *dialer.Dialer {
 	t.Helper()
 	option := &dialer.GlobalOption{Log: logrus.New(), CheckInterval: 15 * time.Second}
-	d := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "hk-01"}})
+	d := newNamedDialer(option, &dialer.Property{Name: "hk-01"})
 	var snapshot dialer.DialerHealthSnapshot
 	snapshot.Collections[dialer.IdxTcp4] = dialer.DialerCollectionHealthSnapshot{
 		Alive:         true,
@@ -105,7 +104,7 @@ func TestDialerHealthSamples(t *testing.T) {
 
 func TestDialerHealthSamplesSkipUnprobedCollections(t *testing.T) {
 	option := &dialer.GlobalOption{Log: logrus.New(), CheckInterval: 15 * time.Second}
-	d := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "fresh"}})
+	d := newNamedDialer(option, &dialer.Property{Name: "fresh"})
 	require.Empty(t, dialerHealthSamples(d, nil))
 	require.Empty(t, dialerHealthObservations(d))
 }
@@ -234,9 +233,9 @@ func nativeapiHealth(transport, purpose, ipVersion, observedAt, state string) na
 func TestGroupMembersCollapseDuplicateLinks(t *testing.T) {
 	sharedLink := "ss://same-node"
 	properties := []*dialer.Property{
-		{Property: D.Property{Name: "a", Link: sharedLink}},
-		{Property: D.Property{Name: "a-copy", Link: sharedLink}},
-		{Property: D.Property{Name: "b", Link: "ss://other-node"}},
+		{Name: "a", Link: sharedLink},
+		{Name: "a-copy", Link: sharedLink},
+		{Name: "b", Link: "ss://other-node"},
 	}
 	item := newMappedGroup(t, "proxy", outbound.DialerSelectionPolicy{
 		Policy: consts.DialerSelectionPolicy_Select,
@@ -252,7 +251,7 @@ func TestGroupMembersCollapseDuplicateLinks(t *testing.T) {
 func TestGroupMemberHealthCollapsesDuplicateLinks(t *testing.T) {
 	sharedLink := "ss://same-node"
 	option := &dialer.GlobalOption{Log: logrus.New(), CheckInterval: 15 * time.Second}
-	quiet := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "a", Link: sharedLink}})
+	quiet := newNamedDialer(option, &dialer.Property{Name: "a", Link: sharedLink})
 	probed := healthTestDialer(t)
 	probed.Property().Link = sharedLink
 
@@ -322,8 +321,8 @@ func TestNodePageMergesDialersBeforePagination(t *testing.T) {
 	setLatency(tied, 2500*time.Millisecond, 1*time.Millisecond)
 
 	option := &dialer.GlobalOption{Log: logrus.New()}
-	other := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "d", Link: "ss://other"}})
-	builtin := newNamedDialer(option, &dialer.Property{Property: D.Property{Name: "direct"}})
+	other := newNamedDialer(option, &dialer.Property{Name: "d", Link: "ss://other"})
+	builtin := newNamedDialer(option, &dialer.Property{Name: "direct"})
 	t.Cleanup(func() { _ = other.Close(); _ = builtin.Close() })
 	groups := []*outbound.DialerGroup{
 		{Name: "alpha", Dialers: []*dialer.Dialer{first}},

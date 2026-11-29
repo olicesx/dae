@@ -6,11 +6,12 @@
 package control
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -92,11 +93,11 @@ func canonicalizePrefixes(prefixes []netip.Prefix) []netip.Prefix {
 		return nil
 	}
 	canonical := append([]netip.Prefix(nil), prefixes...)
-	sort.Slice(canonical, func(i, j int) bool {
-		if canonical[i].Bits() != canonical[j].Bits() {
-			return canonical[i].Bits() < canonical[j].Bits()
+	slices.SortFunc(canonical, func(a, b netip.Prefix) int {
+		if c := cmp.Compare(a.Bits(), b.Bits()); c != 0 {
+			return c
 		}
-		return canonical[i].Addr().Less(canonical[j].Addr())
+		return a.Addr().Compare(b.Addr())
 	})
 	deduped := canonical[:0]
 	for _, prefix := range canonical {

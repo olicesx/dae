@@ -200,8 +200,8 @@ func boundSSEFrameID(id, tag string) string {
 }
 
 func splitSSECursor(id string) (string, string) {
-	if index := strings.LastIndexByte(id, '@'); index >= 0 {
-		return id[:index], id[index+1:]
+	if id, tag, found := strings.CutLast(id, "@"); found {
+		return id, tag
 	}
 	return id, ""
 }

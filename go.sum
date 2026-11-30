@@ -224,8 +224,8 @@ github.com/olicesx/outbound v0.0.0-sticky-ip.0.20261128121032-00e23746c7d4 h1:lF
 github.com/olicesx/outbound v0.0.0-sticky-ip.0.20261128121032-00e23746c7d4/go.mod h1:D1Yj5ZiquDc+inCzHTmHFnRZsChaE7cF+63TAFFBGSc=
 github.com/olicesx/outbound v0.0.0-udp-hot-path h1:EFLVbdPIJHYKzQjXaNvEpZql7p3wHdKOrnkQ+Aj1xaY=
 github.com/olicesx/outbound v0.0.0-udp-hot-path/go.mod h1:D1Yj5ZiquDc+inCzHTmHFnRZsChaE7cF+63TAFFBGSc=
-github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130045114-d339aea5be98 h1:e/eJwOZFauCgOkON5AvZUT7gM5zT9oLAisbe/Mro13E=
-github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130045114-d339aea5be98/go.mod h1:D1Yj5ZiquDc+inCzHTmHFnRZsChaE7cF+63TAFFBGSc=
+github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130141843-a356eb0d4bb4 h1:ng22CFCHcym+I8dyKqgsAGybXZbRtvJAOERoEEqof04=
+github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130141843-a356eb0d4bb4/go.mod h1:D1Yj5ZiquDc+inCzHTmHFnRZsChaE7cF+63TAFFBGSc=
 github.com/olicesx/qpack v0.6.1-0.20260910092525-3d8903e3255f h1:hjUaM52me7aDLXAw9/mkwIpGRnj8ayskzxe3l3h8HPE=
 github.com/olicesx/qpack v0.6.1-0.20260910092525-3d8903e3255f/go.mod h1:K9yV+5HSESp5ZMHcVRlV3RoL4Vbx2/zIZxUwk9JJcME=
 github.com/olicesx/quic-go v0.0.0-20261128085253-84aaa9da6f47 h1:fv6lA80nfFNNImCRsbNpvX/IwZzaRaNJerukPYJzxfU=

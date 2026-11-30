@@ -185,4 +185,10 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // tag stops the per-datagram allocations on the HY2 and TUIC UDP send paths
 // and XORs the salamander payload in 64-bit words with the wire format
 // unchanged.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130045114-d339aea5be98
+// This pin keeps quic-go's OOB path (recvmmsg batches, UDP GSO, ECN) under
+// salamander obfuscation: the obfuscator's conn gains a batch reader that
+// deobfuscates into quic-go's packet buffers and a GSO write that salts every
+// segment on its own, granted only to conns quic-go can batch-read and
+// address, so a host-name server behind the FullCone dialer stays on the
+// per-packet path; the wire format is unchanged.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130141843-a356eb0d4bb4

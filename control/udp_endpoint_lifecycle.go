@@ -94,9 +94,6 @@ func (ue *UdpEndpoint) TrackUdpConnStateTuplePair(src, dst netip.AddrPort) {
 	if ue == nil || !src.IsValid() || !dst.IsValid() {
 		return
 	}
-	forward := bpfTuplesKeyFromAddrPorts(src, dst, uint8(syscall.IPPROTO_UDP))
-	reverse := bpfTuplesKeyFromAddrPorts(dst, src, uint8(syscall.IPPROTO_UDP))
-
 	ue.udpConnStateMu.Lock()
 	if ue.udpConnStateClosed {
 		ue.udpConnStateMu.Unlock()
@@ -107,13 +104,21 @@ func (ue *UdpEndpoint) TrackUdpConnStateTuplePair(src, dst netip.AddrPort) {
 		ue.udpConnStateMu.Unlock()
 		return
 	}
-	// Swap publishes the new pair and hands back the previous one atomically
-	// with respect to the pin bookkeeping below.
-	previous := ue.udpConnStateLastPair.Swap(&udpConnStateTuplePairSnapshot{src: src, dst: dst})
+	// The steady state is one pair per endpoint: every datagram of a flow
+	// re-tracks the pair the previous datagram already published, so compare
+	// first and publish nothing and allocate nothing while the pair has not
+	// moved. Every reader of the snapshot holds udpConnStateMu, which makes the
+	// load-then-compare as atomic as the Swap it replaces.
+	previous := ue.udpConnStateLastPair.Load()
 	if previous.matches(src, dst) {
 		ue.udpConnStateMu.Unlock()
 		return
 	}
+	forward := bpfTuplesKeyFromAddrPorts(src, dst, uint8(syscall.IPPROTO_UDP))
+	reverse := bpfTuplesKeyFromAddrPorts(dst, src, uint8(syscall.IPPROTO_UDP))
+	// Publish the new pair in step with the pin bookkeeping below; previous is
+	// the pair those keys move away from.
+	ue.udpConnStateLastPair.Store(&udpConnStateTuplePairSnapshot{src: src, dst: dst})
 	if ue.udpConnStateTuples == nil {
 		ue.udpConnStateTuples = make(map[bpfTuplesKey]struct{}, 4)
 	}

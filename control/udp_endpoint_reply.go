@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/daeuniverse/outbound/pool"
 )
 
@@ -261,10 +262,12 @@ const udpEndpointReplyQueueSize = 256
 type udpEndpointReply struct {
 	data pool.PB
 	from netip.AddrPort
-	// release, when set, owns the reply payload instead of the package pool:
-	// transport-owned packet receivers hand their buffers in with a release
-	// callback (ReceivedPacket.Release).
-	release func()
+	// packet, when set, owns the reply payload instead of the package pool:
+	// transport-owned packet receivers hand their buffers in as the packet
+	// they delivered, and it is released, exactly once, when the reply is
+	// consumed. Storing the packet rather than its Release method avoids a
+	// method-value closure allocation on every reply.
+	packet *netproxy.ReceivedPacket
 }
 
 var udpEndpointReplyObjects = sync.Pool{
@@ -311,17 +314,17 @@ func takeUdpEndpointReply(data pool.PB, from netip.AddrPort) *udpEndpointReply {
 	reply := udpEndpointReplyObjects.Get().(*udpEndpointReply)
 	reply.data = data
 	reply.from = from
-	// Clear any stale release callback explicitly instead of relying solely
-	// on recycleUdpEndpointReply's whole-struct zeroing: recycled objects must
+	// Clear any stale packet owner explicitly instead of relying solely on
+	// recycleUdpEndpointReply's whole-struct zeroing: recycled objects must
 	// never inherit transport-owned buffer ownership from a previous use.
-	reply.release = nil
+	reply.packet = nil
 	return reply
 }
 
 // recycleUdpEndpointReply returns a reply object to its pool.
 //
 // releaseDataWhenNoOwner decides what happens to the payload when the reply
-// carries no transport-owned release callback:
+// carries no transport-owned packet:
 //   - true: this call owns the buffer and returns it to the pool.
 //   - false: somebody else still owns it, so nothing is released here.
 //
@@ -338,8 +341,8 @@ func recycleUdpEndpointReply(reply *udpEndpointReply, releaseDataWhenNoOwner boo
 	if reply == nil {
 		return
 	}
-	if reply.release != nil {
-		reply.release()
+	if reply.packet != nil {
+		reply.packet.Release()
 	} else if releaseDataWhenNoOwner {
 		putUdpEndpointReplyData(reply.data)
 	}

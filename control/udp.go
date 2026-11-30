@@ -1137,6 +1137,14 @@ getNew:
 			endpointDrainTracker = nil
 		}
 		replyLog := c.log
+		// Copies for GetDialOption below. A closure captures its variables by
+		// reference, and a variable captured by an escaping closure is moved to
+		// the heap for the whole function: capturing the flow-scope names
+		// directly made every datagram allocate both, including the
+		// cached-endpoint path above that never reaches this block. The copies
+		// exist only on this dial path. GetDialOption runs synchronously inside
+		// GetOrCreate, before either name is assigned again below.
+		domainForDial, excludedDialerForDial := domain, excludedDialer
 		ue, isNew, err = DefaultUdpEndpointPool.GetOrCreate(ueKey, &UdpEndpointOptions{
 			Ctx: c.ctx,
 			// Handler handles response packets and send it to the client.
@@ -1176,7 +1184,7 @@ getNew:
 				dialParam := &proxyDialParam{
 					Outbound:    consts.OutboundIndex(routingResult.Outbound),
 					Must:        routingResult.Must != 0,
-					Domain:      domain,
+					Domain:      domainForDial,
 					Mac:         routingResult.Mac,
 					Dscp:        routingResult.Dscp,
 					ProcessName: routingResult.Pname,
@@ -1184,7 +1192,7 @@ getNew:
 					Dest:        realDst,
 					Mark:        routingResult.Mark,
 					Network:     "udp",
-					Excluded:    excludedDialer,
+					Excluded:    excludedDialerForDial,
 				}
 
 				res, err := c.chooseProxyDialer(dialParam)
@@ -1200,7 +1208,7 @@ getNew:
 							res.SelectionNetworkTypeObj,
 							realSrc,
 							realDst,
-							domain,
+							domainForDial,
 							res.IsDialIp,
 						)
 						return nil, err
@@ -1214,7 +1222,7 @@ getNew:
 							res.SelectionNetworkTypeObj,
 							realSrc,
 							realDst,
-							domain,
+							domainForDial,
 							res.IsDialIp,
 						)
 					}
@@ -1230,7 +1238,7 @@ getNew:
 					NetworkType:   res.SelectionNetworkTypeObj,
 					SniffedDomain: res.SniffedDomain,
 					IsDialIp:      res.IsDialIp,
-					Excluded:      excludedDialer,
+					Excluded:      excludedDialerForDial,
 					NowNano:       nowNano,
 				}
 				option.Binding = newUdpFlowBinding(c.PolicyEpoch(), res.OutboundIndex, res.Mark, res.Must, option)

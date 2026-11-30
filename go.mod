@@ -181,5 +181,8 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 
 // The outbound audit fixes Vision framing, SS2022 UDP relay addresses and
 // TCP deadlines, TLS buffering, and shared transport lifecycle handling,
-// and places TUIC UDP associations by per-connection count.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-sticky-ip.0.20261128121032-00e23746c7d4
+// and places TUIC UDP associations by per-connection count. The udp-hot-path
+// tag stops the per-datagram allocations on the HY2 and TUIC UDP send paths
+// and XORs the salamander payload in 64-bit words with the wire format
+// unchanged.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130045114-d339aea5be98

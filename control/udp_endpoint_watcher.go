@@ -6,7 +6,6 @@
 package control
 
 import (
-	"net/netip"
 	"time"
 
 	"github.com/daeuniverse/dae/common/consts"
@@ -108,18 +107,16 @@ func (ue *UdpEndpoint) stopTransportReceiver() {
 // A full queue drops only this packet (after releasing it) and keeps the
 // receiver registered; a closed queue rejects the packet so the caller can
 // unregister.
-func (ue *UdpEndpoint) enqueueReceivedReply(data []byte, from netip.AddrPort, release func()) bool {
+func (ue *UdpEndpoint) enqueueReceivedReply(packet *netproxy.ReceivedPacket) bool {
 	ue.replyQueueMu.Lock()
 	ch := ue.replyQueueCh
 	if ch == nil || ue.replyQueueClosed {
 		ue.replyQueueMu.Unlock()
-		if release != nil {
-			release()
-		}
+		packet.Release()
 		return false
 	}
-	queued := takeUdpEndpointReply(pool.PB(data), from)
-	queued.release = release
+	queued := takeUdpEndpointReply(pool.PB(packet.Data), packet.From)
+	queued.packet = packet
 	select {
 	case ch <- queued:
 		ue.replyQueueMu.Unlock()
@@ -226,7 +223,7 @@ func (ue *UdpEndpoint) handleReceivedPacket(packet *netproxy.ReceivedPacket) boo
 		ue.markReplied(time.Now().UnixNano(), from)
 	}
 
-	if !ue.enqueueReceivedReply(packet.Data, from, packet.Release) {
+	if !ue.enqueueReceivedReply(packet) {
 		ue.stopPacketReceiver()
 		return false
 	}

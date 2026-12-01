@@ -148,7 +148,7 @@ func TestDeleteFlushBarrierDropsInFlightResolution(t *testing.T) {
 	if matched, deleted := ctrl.evictDnsCacheWhere(func(string, *DnsCache) bool { return false }); matched != 0 || deleted != 0 {
 		t.Fatalf("empty delete = %d/%d, want 0/0", matched, deleted)
 	}
-	if err := ctrl.storeResolvedResponse(dnsAResponseMsg("barrier.example.com.", "203.0.113.9"), cacheKey, inflightEpoch); err != nil {
+	if err := ctrl.storeResolvedResponse(dnsAResponseMsg("barrier.example.com.", "203.0.113.9"), cacheKey, inflightEpoch, nil); err != nil {
 		t.Fatalf("storeResolvedResponse: %v", err)
 	}
 	if _, present := ctrl.dnsCache.Load(cacheKey); present {
@@ -156,7 +156,7 @@ func TestDeleteFlushBarrierDropsInFlightResolution(t *testing.T) {
 	}
 
 	// A resolution that starts after the barrier still stores normally.
-	if err := ctrl.storeResolvedResponse(dnsAResponseMsg("barrier.example.com.", "203.0.113.9"), cacheKey, ctrl.cacheEpochSnapshot()); err != nil {
+	if err := ctrl.storeResolvedResponse(dnsAResponseMsg("barrier.example.com.", "203.0.113.9"), cacheKey, ctrl.cacheEpochSnapshot(), nil); err != nil {
 		t.Fatalf("storeResolvedResponse after barrier: %v", err)
 	}
 	if _, present := ctrl.dnsCache.Load(cacheKey); !present {

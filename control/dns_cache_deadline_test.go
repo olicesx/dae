@@ -51,7 +51,7 @@ func TestPrepackBeforeStoreInitializesDeadlineNano(t *testing.T) {
 	if stale := cache.GetStaleResponse(now.Add(61*time.Second), 60); stale == nil {
 		t.Fatal("stale lookup returned nil inside the stale window")
 	}
-	if stale := cache.GetStaleResponse(now.Add(122*time.Second), 60); stale != nil {
-		t.Fatal("stale lookup returned data beyond the stale window")
+	if stale := cache.GetStaleResponse(cache.Deadline.Add(60*time.Second), 60); stale != nil {
+		t.Fatal("stale lookup returned data at the stale window cutoff")
 	}
 }

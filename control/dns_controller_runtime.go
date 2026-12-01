@@ -31,6 +31,7 @@ type dnsControllerRuntimeState struct {
 	optimisticCacheTtl      int
 	optimisticStaleReplyTtl int
 	maxCacheSize            int
+	upstreamHealth          *dnsUpstreamHealthRegistry
 }
 
 func normalizeDnsRuntimeBehavior(option *DnsControllerOption) (qtypePrefer uint16, optimisticCacheEnabled bool, optimisticCacheTtl int, optimisticStaleReplyTtl int, maxCacheSize int, err error) {
@@ -153,6 +154,7 @@ func (c *DnsController) updateRuntime(option *DnsControllerOption, routing *dns.
 		optimisticCacheTtl:      optimisticCacheTtl,
 		optimisticStaleReplyTtl: optimisticStaleReplyTtl,
 		maxCacheSize:            maxCacheSize,
+		upstreamHealth:          newDnsUpstreamHealthRegistry(),
 	}
 	c.runtimeMu.Lock()
 	c.runtimeState.Store(runtimeState)

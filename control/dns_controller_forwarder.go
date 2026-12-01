@@ -43,6 +43,7 @@ type dnsForwarderKey struct {
 	bestTarget   netip.AddrPort
 	mark         uint32
 	mptcp        bool
+	generation   *byte
 }
 
 type cachedDnsForwarder struct {
@@ -406,11 +407,13 @@ func newDnsForwarderKey(upstream *dns.Upstream, dialArg *dialArgument) dnsForwar
 	return key
 }
 
-func (c *DnsController) getOrCreateDnsForwarder(upstream *dns.Upstream, dialArg *dialArgument) (*cachedDnsForwarder, error) {
+func (c *DnsController) getOrCreateDnsForwarder(key dnsForwarderKey, upstream *dns.Upstream, dialArg *dialArgument) (*cachedDnsForwarder, error) {
 	if c.dnsForwardersClosed.Load() {
 		return nil, ErrDnsForwardersClosed
 	}
-	key := newDnsForwarderKey(upstream, dialArg)
+	if !c.dnsForwarderGenerationCurrent(key) {
+		return nil, context.Canceled
+	}
 	now := time.Now()
 
 	for range 3 {
@@ -459,43 +462,108 @@ func (c *DnsController) getOrCreateDnsForwarder(upstream *dns.Upstream, dialArg 
 		_ = created.closeNow()
 		return nil, ErrDnsForwardersClosed
 	}
+	// Reload can sweep the cache while the factory is running. Remove an
+	// obsolete forwarder that was published after the sweep.
+	if !c.dnsForwarderGenerationCurrent(key) {
+		c.retireCachedDnsForwarder(key, created)
+		return nil, context.Canceled
+	}
 	return created, nil
 }
 
-func (c *DnsController) forwardWithDialArg(ctx context.Context, upstream *dns.Upstream, dialArg *dialArgument, data []byte) (*dnsmessage.Msg, error) {
+func (c *DnsController) dnsForwarderGenerationCurrent(key dnsForwarderKey) bool {
+	rt := c.runtime()
+	return key.generation == nil || (rt != nil && rt.upstreamHealth.generation == key.generation)
+}
+
+var (
+	errDnsQuestionEcho = errors.New("reply does not echo the request question (possible spoofing or upstream cross-talk); dropped")
+	errDnsNotResponse  = errors.New("upstream sent a DNS message with the response bit clear")
+)
+
+func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.Duration, health *dnsUpstreamHealthRegistry, upstream *dns.Upstream, dialArg *dialArgument, data []byte, question dnsmessage.Question) (*dnsmessage.Msg, *dnsUpstreamSource, error) {
 	c.requireStore()
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	key := newDnsForwarderKey(upstream, dialArg)
+	attempt, err := health.admit(dnsUpstreamHealthKey(upstream, key), time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	outcome := dnsUpstreamUnobserved
+	defer func() { health.finish(attempt, outcome, time.Now(), c.log) }()
+	if health != nil {
+		key.generation = health.generation
+	}
 	for range 2 {
-		entry, err := c.getOrCreateDnsForwarder(upstream, dialArg)
+		entry, err := c.getOrCreateDnsForwarder(key, upstream, dialArg)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !entry.beginUse() {
 			continue
 		}
 
-		respMsg, err := entry.forwarder.ForwardDNS(ctx, data)
+		response, err := entry.forwarder.ForwardDNS(ctx, data)
 		entry.endUse()
-		if err != nil {
-			// ErrDNSTruncated is a valid DNS protocol signal (response too
-			// large for UDP), not a transport failure.  Propagate the error
-			// so the caller can react (e.g. tcp+udp fallback, or TC=1 to
-			// client), but do NOT retire the forwarder, penalise the dialer
-			// or emit a misleading failure log. The upstream DID answer, so
-			// the exchange still counts as successful transactional
-			// evidence for the dialer's DNS health.
-			if errors.Is(err, ErrDNSTruncated) {
-				c.reportDnsForwardSuccess(dialArg)
-				return nil, err
+		if err != nil && !errors.Is(err, ErrDNSTruncated) {
+			healthErr := err
+			// The UDP watchdog can close a blocked socket at the deadline.
+			if ctx.Err() == context.DeadlineExceeded && commonerrors.IsClosedConnection(err) {
+				healthErr = context.DeadlineExceeded
+			}
+			// A shortened caller deadline is not the path's exchange budget.
+			var timeoutError interface{ Timeout() bool }
+			shortBudgetExpired := timeout < consts.DefaultDialTimeout && errors.As(healthErr, &timeoutError) && timeoutError.Timeout()
+			if parent.Err() == nil && !shortBudgetExpired && dnsForwardFailurePolicyFor(classifyDnsForwardError(healthErr)).countFailure {
+				outcome = dnsUpstreamFailed
 			}
 			c.handleDnsForwardFailure(upstream, dialArg, key, entry, err)
-			return nil, err
+			return nil, nil, err
+		}
+		if response != nil && !response.Response {
+			if parent.Err() == nil {
+				outcome = dnsUpstreamFailed
+			}
+			return nil, nil, errDnsNotResponse
+		}
+		// A valid terminal error reply may omit the request question.
+		if question.Name != "" && response != nil {
+			if questionlessTerminalReply(response) {
+				response.Question = []dnsmessage.Question{question}
+			}
+			if !questionEchoMatches(question, response) {
+				if parent.Err() == nil {
+					outcome = dnsUpstreamFailed
+				}
+				return nil, nil, fmt.Errorf("upstream %v %w", upstream, errDnsQuestionEcho)
+			}
+		}
+		if response == nil && err == nil {
+			if parent.Err() == nil {
+				outcome = dnsUpstreamFailed
+			}
+			return nil, nil, errors.New("DNS forwarder returned no response")
+		}
+		if parent.Err() == nil && response != nil {
+			outcome = dnsUpstreamAnswered
+		}
+		c.reportDnsForwardSuccess(dialArg)
+		if err != nil {
+			// A valid TC=1 response is evidence of reachability and keeps the
+			// existing TCP upgrade path, without retiring the session.
+			return nil, nil, err
 		}
 		entry.consecutiveErrors.Store(0)
-		c.reportDnsForwardSuccess(dialArg)
-		return respMsg, nil
+		if attempt.state == nil {
+			return response, nil, nil
+		}
+		return response, &attempt.state.source, nil
 	}
-	return nil, fmt.Errorf("dns forwarder retired before request could start")
+	return nil, nil, fmt.Errorf("dns forwarder retired before request could start")
 }
 
 func (c *DnsController) closeAllDnsForwarders() []error {
@@ -635,7 +703,7 @@ func (c *DnsController) dialSend(
 	if responseWriter != nil {
 		// For responseWriter path, cache synchronously because
 		// responseWriter may need the message after we return.
-		if err = c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch); err != nil {
+		if err = c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch, resolution.source); err != nil {
 			c.noteDnsCacheStoreFailure("response writer", err)
 		}
 		return responseWriter.WriteMsg(respMsg)
@@ -678,7 +746,7 @@ func (c *DnsController) dialSend(
 				c.log.Errorf("panic in async DNS cache: %v", r)
 			}
 		}()
-		if err := c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch); err != nil {
+		if err := c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch, resolution.source); err != nil {
 			c.noteDnsCacheStoreFailure("async after send", err)
 		}
 	}()

@@ -705,8 +705,27 @@ func (c *DnsController) evictDnsRespCacheIfSame(cacheKey string, cache *DnsCache
 	c.evictDnsCacheLocked(cacheKey, cache)
 }
 
+// dnsStaleWindow is shared by cache lookup and expiry. Zero keeps the existing
+// unbounded optimistic-cache window, which is still subject to capacity eviction.
+func dnsStaleWindow(rt *dnsControllerRuntimeState, cache *DnsCache, now time.Time) int {
+	if rt == nil || !rt.optimisticCacheEnabled {
+		return -1
+	}
+	window := max(rt.optimisticCacheTtl, 0)
+	if extension := int(dnsUpstreamStaleWindow / time.Second); window > 0 && window < extension &&
+		!cache.Deadline.Add(time.Duration(window)*time.Second).After(now) &&
+		rt.upstreamHealth.degraded(cache.upstreamSource) {
+		return extension
+	}
+	return window
+}
+
 func (c *DnsController) evictExpiredDnsCache(now time.Time) {
-	optimisticCacheEnabled, optimisticCacheTtl, _, maxCacheSize := c.currentOptimisticCacheConfig()
+	rt := c.runtime()
+	var optimisticCacheTtl, maxCacheSize int
+	if rt != nil {
+		optimisticCacheTtl, maxCacheSize = rt.optimisticCacheTtl, rt.maxCacheSize
+	}
 	// Step 1: Time-based eviction
 	// - When optimistic_cache_ttl > 0: evict entries older than (deadline + stale_window)
 	// - When optimistic_cache_ttl == 0 AND maxCacheSize > 0: skip time-based eviction (rely on LRU)
@@ -730,8 +749,8 @@ func (c *DnsController) evictExpiredDnsCache(now time.Time) {
 			// - If optimistic cache is enabled and ttl > 0: use (deadline + optimisticCacheTtl)
 			// - Otherwise: use deadline directly
 			effectiveDeadline := cache.Deadline
-			if optimisticCacheEnabled && optimisticCacheTtl > 0 {
-				effectiveDeadline = cache.Deadline.Add(time.Duration(optimisticCacheTtl) * time.Second)
+			if window := dnsStaleWindow(rt, cache, now); window > 0 {
+				effectiveDeadline = cache.Deadline.Add(time.Duration(window) * time.Second)
 			}
 
 			if effectiveDeadline.After(now) {
@@ -972,6 +991,9 @@ func (c *DnsController) startDnsCacheJanitor() {
 				c.reconcileDnsCacheIndex()
 				c.evictExpiredDnsCache(now)
 				c.evictIdleDnsForwarders(now)
+				if rt := c.runtime(); rt != nil {
+					rt.upstreamHealth.evictIdle(now, max(c.dnsForwarderIdleTTL, dnsUpstreamStaleWindow))
+				}
 				c.reportDnsTruncationSummary()
 				c.reportDnsDroppedDatagramSummary()
 				c.reportDnsEvidenceSummary()
@@ -1044,11 +1066,12 @@ func (c *DnsController) LookupDnsRespCache_(msg *dnsmessage.Msg, cacheKey string
 	}
 
 	// Cache expired - check if optimistic cache is enabled
-	optimisticCacheEnabled, optimisticCacheTtl, staleReplyTtl, _ := c.currentOptimisticCacheConfig()
-	if optimisticCacheEnabled {
+	rt := c.runtime()
+	if window := dnsStaleWindow(rt, cache, now); window >= 0 {
+		staleReplyTtl := rt.optimisticStaleReplyTtl
 		// Try stale response (RFC 8767)
 		// Use optimisticCacheTtl (0 means never expire)
-		if resp = cache.GetStaleResponse(now, optimisticCacheTtl); resp != nil {
+		if resp = cache.GetStaleResponse(now, window); resp != nil {
 			// Within stale window - return stale response and trigger background refresh
 			// Use CAS to ensure only one goroutine triggers refresh
 			if cache.refreshing.CompareAndSwap(false, true) {
@@ -1166,7 +1189,11 @@ func typeMatchesQuestion(rrtype, qtype uint16) bool {
 }
 
 // NormalizeAndCacheDnsResp_ handle DNS resp in place.
-func (c *DnsController) NormalizeAndCacheDnsResp_(msg *dnsmessage.Msg, responseCacheKey string) (err error) {
+func (c *DnsController) NormalizeAndCacheDnsResp_(msg *dnsmessage.Msg, responseCacheKey string) error {
+	return c.normalizeAndCacheDnsResponse(msg, responseCacheKey, nil)
+}
+
+func (c *DnsController) normalizeAndCacheDnsResponse(msg *dnsmessage.Msg, responseCacheKey string, source *dnsUpstreamSource) error {
 	if !msg.Response || len(msg.Question) == 0 {
 		return nil
 	}
@@ -1197,7 +1224,7 @@ func (c *DnsController) NormalizeAndCacheDnsResp_(msg *dnsmessage.Msg, responseC
 			}
 			// Store the SOA in the authority section so replayed NODATA
 			// responses carry the negative proof with a decreasing TTL.
-			return c.updateDnsCache(msg, responseCacheKey, ttl, &q)
+			return c.updateDnsCache(msg, responseCacheKey, ttl, &q, source)
 		}
 		// NXDOMAIN (and other non-success RCODEs) are not stored; see above.
 		// Background refresh treats an accepted NXDOMAIN as superseding an
@@ -1227,7 +1254,7 @@ func (c *DnsController) NormalizeAndCacheDnsResp_(msg *dnsmessage.Msg, responseC
 	// and the stale window, not by suppressing downstream caching.
 
 	// Update DnsCache.
-	return c.updateDnsCache(msg, responseCacheKey, ttl, &q)
+	return c.updateDnsCache(msg, responseCacheKey, ttl, &q, source)
 }
 
 // dnsCacheStoreFailureLogInterval paces the failed-cache-store warning. A
@@ -1258,7 +1285,7 @@ func (c *DnsController) noteDnsCacheStoreFailure(site string, err error) {
 	}
 }
 
-func (c *DnsController) updateDnsCache(msg *dnsmessage.Msg, responseCacheKey string, ttl uint32, q *dnsmessage.Question) error {
+func (c *DnsController) updateDnsCache(msg *dnsmessage.Msg, responseCacheKey string, ttl uint32, q *dnsmessage.Question, source *dnsUpstreamSource) error {
 	// Update DnsCache.
 	if c.log.IsLevelEnabled(logrus.TraceLevel) {
 		c.log.WithFields(logrus.Fields{
@@ -1268,15 +1295,13 @@ func (c *DnsController) updateDnsCache(msg *dnsmessage.Msg, responseCacheKey str
 		}).Tracef("Update DNS record cache")
 	}
 
-	if err := c.UpdateDnsCacheTtlWithKey(responseCacheKey, q.Name, q.Qtype, msg.Answer, msg.Ns, msg.Extra, int(ttl)); err != nil {
-		return err
-	}
-	return nil
+	c.requireStore()
+	return c.updateDnsCacheDeadline(responseCacheKey, q.Name, q.Qtype, msg.Answer, msg.Ns, msg.Extra, c.fixedTtlDeadlineFunc(int(ttl)), source)
 }
 
 type deadlineFunc func(now time.Time, host string) (deadline time.Time, originalDeadline time.Time)
 
-func (c *DnsController) updateDnsCacheDeadline(cacheKey string, host string, dnsTyp uint16, answers, ns, extra []dnsmessage.RR, deadlineFunc deadlineFunc) (err error) {
+func (c *DnsController) updateDnsCacheDeadline(cacheKey string, host string, dnsTyp uint16, answers, ns, extra []dnsmessage.RR, deadlineFunc deadlineFunc, source *dnsUpstreamSource) (err error) {
 	var fqdn string
 	if strings.HasSuffix(host, ".") {
 		fqdn = strings.ToLower(host)
@@ -1309,6 +1334,7 @@ func (c *DnsController) updateDnsCacheDeadline(cacheKey string, host string, dns
 		newCache.RouteProjectionEpoch = rt.routeProjectionEpoch
 		newCache.Domain = fqdn
 		newCache.QType = dnsTyp
+		newCache.upstreamSource = source
 
 		// Pre-pack before publication so cache readers only observe a complete
 		// entry. The cache/runtime locks below make the entry, its projection,
@@ -1378,7 +1404,7 @@ func (c *DnsController) fixedTtlDeadlineFunc(ttl int) deadlineFunc {
 
 func (c *DnsController) UpdateDnsCacheTtlWithKey(cacheKey string, host string, dnsTyp uint16, answers, ns, extra []dnsmessage.RR, ttl int) (err error) {
 	c.requireStore()
-	return c.updateDnsCacheDeadline(cacheKey, host, dnsTyp, answers, ns, extra, c.fixedTtlDeadlineFunc(ttl))
+	return c.updateDnsCacheDeadline(cacheKey, host, dnsTyp, answers, ns, extra, c.fixedTtlDeadlineFunc(ttl), nil)
 }
 
 // buildMinHeap constructs a min-heap from the cache entries slice.

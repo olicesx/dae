@@ -11,6 +11,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/daeuniverse/dae/common/consts"
 	componentdns "github.com/daeuniverse/dae/component/dns"
 	"github.com/daeuniverse/dae/config"
@@ -173,6 +175,16 @@ func TestPhase0DnsRoutingFunctionsCorpus_LegacyBaseline(t *testing.T) {
 		if got := dnsAnswerIPv4(t, response); got != "198.51.100.55" {
 			t.Fatalf("response upstream final answer = %s, want %s", got, "198.51.100.55")
 		}
+		rt := ctrl.runtime()
+		index, upstream, err := rt.routing.RequestSelect(context.Background(), "response-upstream.test.", dnsmessage.TypeA)
+		require.NoError(t, err)
+		key := ctrl.responseCacheKey(ctrl.cacheKey("response-upstream.test.", dnsmessage.TypeA), defaultUdpRequest(), index, upstream)
+		entry, ok := ctrl.dnsCache.Load(key)
+		require.True(t, ok)
+		cached, ok := entry.(*DnsCache)
+		require.True(t, ok)
+		require.NotNil(t, cached.upstreamSource)
+		require.Equal(t, "udp://192.0.2.54:53", cached.upstreamSource.key.upstream)
 	})
 }
 

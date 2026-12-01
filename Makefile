@@ -92,9 +92,6 @@ BUILD_ARGS := -trimpath -ldflags "-s -w -X github.com/daeuniverse/dae/cmd.Versio
 # the script's exit status is the recipe's, and a patch that fails to apply
 # fails the build instead of silently building unpatched.
 OVERLAY_FLAG_FILE := $(CURDIR)/build/.go-overlay.flag
-overlay:
-	@mkdir -p "$(dir $(OVERLAY_FLAG_FILE))"
-	@scripts/go-stdlib-overlay.sh --flag > "$(OVERLAY_FLAG_FILE)"
 dae: GO_OVERLAY_FLAG = $(shell cat "$(OVERLAY_FLAG_FILE)")
 dae: export GOOS=linux
 ifndef CGO_ENABLED
@@ -106,6 +103,11 @@ dae: ebpf overlay
 
 check-go-patches:
 	scripts/go-stdlib-overlay.sh --check
+
+# Declared after dae so that dae stays the default goal.
+overlay:
+	@mkdir -p "$(dir $(OVERLAY_FLAG_FILE))"
+	@scripts/go-stdlib-overlay.sh --flag > "$(OVERLAY_FLAG_FILE)"
 ## End Dae Build
 
 ## Begin Git Submodules

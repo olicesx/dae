@@ -148,7 +148,7 @@ func TestConfiguredUDPUpstreamDroppedDatagramWithFailedRetryFailsTheQuery(t *tes
 		Port:     53,
 	}
 	primary := &dialArgument{l4proto: consts.L4ProtoStr_UDP, ipversion: consts.IpVersionStr_4, bestTarget: netip.MustParseAddrPort("192.0.2.11:53")}
-	_, _, err = ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false)
+	_, _, _, err = ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false, ctrl.runtime())
 	if err == nil {
 		t.Fatal("a drop with a failed TCP retry must be reported to the caller")
 	}
@@ -231,7 +231,7 @@ func TestDroppedDatagramDoesNotUpgradeOtherSchemes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pack query: %v", err)
 	}
-	if _, _, err := ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false); err == nil {
+	if _, _, _, err := ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false, ctrl.runtime()); err == nil {
 		t.Fatal("a non-udp scheme must not silently gain a TCP fallback for a dropped datagram")
 	}
 	if got := forwardCalls.Load(); got != 1 {

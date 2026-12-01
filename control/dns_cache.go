@@ -50,7 +50,8 @@ type DnsCache struct {
 	NS                   []dnsmessage.RR
 	Extra                []dnsmessage.RR
 	Deadline             time.Time
-	OriginalDeadline     time.Time // This field is not impacted by `fixed_domain_ttl`.
+	OriginalDeadline     time.Time          // This field is not impacted by `fixed_domain_ttl`.
+	upstreamSource       *dnsUpstreamSource // Immutable, specific to the runtime that answered.
 
 	// lastRouteSyncNano tracks when route binding was last synced to BPF.
 	lastRouteSyncNano atomic.Int64
@@ -468,7 +469,7 @@ func (c *DnsCache) GetStaleResponse(now time.Time, staleTtl int) []byte {
 	// staleTtl = 0 means never expire (always return stale response)
 	if staleTtl > 0 {
 		staleNano := deadlineNano + int64(staleTtl)*1e9
-		if nowNano > staleNano {
+		if nowNano >= staleNano {
 			// Too stale, don't use
 			return nil
 		}

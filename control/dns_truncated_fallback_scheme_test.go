@@ -88,7 +88,7 @@ func TestConfiguredUDPUpstreamTruncatedAnswerUpgradesOverTCP(t *testing.T) {
 	queryWire, err := corpusDnsQuery(0x5a11, queryName, dnsmessage.TypeA).Pack()
 	require.NoError(t, err)
 
-	respMsg, usedDialArg, err := ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false)
+	respMsg, usedDialArg, _, err := ctrl.forwardWithFallback(context.Background(), defaultUdpRequest(), upstream, primary, queryWire, false, ctrl.runtime())
 	require.NoError(t, err)
 	require.NotNil(t, usedDialArg)
 	require.Equal(t, consts.L4ProtoStr_TCP, usedDialArg.l4proto)
@@ -239,7 +239,7 @@ func TestCallerDeadlineBoundsForwardFallback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(dnsWithCallerDeadline(context.Background()), 80*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, _, err = ctrl.forwardWithFallback(ctx, defaultUdpRequest(), upstream, primary, queryWire, false)
+	_, _, _, err = ctrl.forwardWithFallback(ctx, defaultUdpRequest(), upstream, primary, queryWire, false, ctrl.runtime())
 	elapsed := time.Since(started)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, context.DeadlineExceeded), "error = %v, want deadline exceeded", err)

@@ -70,6 +70,12 @@ retried — the answer the destination sent is passed to the client as it
 arrived, so the client decides whether to retry, exactly as it would without
 dae in the path. Every other scheme keeps its declared transport.
 
+## Upstream failure handling
+
+After three consecutive exchange failures on a DNS path, dae skips that path for five seconds. Each unsuccessful recovery probe doubles the cooldown, up to 60 seconds. Once the cooldown ends, one query probes the path. A valid DNS reply, including a negative answer, clears the failure count. TCP and UDP, IPv4 and IPv6, and different outbounds have separate failure state. A healthy TCP path can still serve a `tcp+udp://` upstream while its UDP path is cooling down. Reloading the DNS runtime starts with fresh failure state.
+
+With optimistic caching enabled, an expired entry can remain eligible for up to 30 minutes after expiry while the path that supplied the answer is degraded. This only extends a shorter, finite stale window. Cached replies retain the configured stale reply TTL and remain subject to the cache size limit.
+
 ## Examples
 
 ```shell

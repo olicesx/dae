@@ -205,7 +205,7 @@ func TestDnsForwarderCloseDoubleCheckProtocol(t *testing.T) {
 				default:
 				}
 				up := &componentdns.Upstream{}
-				if _, err := c.getOrCreateDnsForwarder(up, arg); err != nil && stderrors.Is(err, ErrDnsForwardersClosed) {
+				if _, err := c.getOrCreateDnsForwarder(newDnsForwarderKey(up, arg), up, arg); err != nil && stderrors.Is(err, ErrDnsForwardersClosed) {
 					return
 				}
 			}

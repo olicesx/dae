@@ -75,7 +75,14 @@ func (c *DnsController) forwardWithFallback(
 	// synthesis happens to write, so the two cases can never be confused when
 	// the synthesized scheme changes.
 	isAsIs bool,
-) (respMsg *dnsmessage.Msg, usedDialArg *dialArgument, err error) {
+	rt *dnsControllerRuntimeState,
+) (respMsg *dnsmessage.Msg, usedDialArg *dialArgument, source *dnsUpstreamSource, err error) {
+	// Read the question once and use the same echo check on each transport.
+	var question dnsmessage.Question
+	var query dnsmessage.Msg
+	if query.Unpack(data) == nil && len(query.Question) > 0 {
+		question = query.Question[0]
+	}
 	// Per-attempt timeout: each attempt gets the full DefaultDialTimeout budget.
 	// Internal DNS work deliberately derives from the controller lifecycle
 	// base so a UDP black-hole timeout cannot exhaust the budget before the TCP
@@ -83,7 +90,7 @@ func (c *DnsController) forwardWithFallback(
 	// bound; only that path combines the caller's 5s budget with lifecycle
 	// cancellation, so it cannot return success after the advertised timeout.
 	honorCaller := dnsHonorsCallerDeadline(ctx)
-	attemptCtx := c.baseContext()
+	attemptCtx := rt.lifecycleCtx
 	if honorCaller {
 		combined, cancelAttempt := context.WithCancel(attemptCtx)
 		stopCaller := context.AfterFunc(ctx, cancelAttempt)
@@ -107,21 +114,21 @@ func (c *DnsController) forwardWithFallback(
 			}
 		}
 	}
-	primaryCtx, primaryCancel := context.WithTimeout(attemptCtx, attemptTimeout)
-	defer primaryCancel()
-
-	respMsg, err = c.forwardWithDialArg(primaryCtx, upstream, primaryDialArg, data)
+	respMsg, source, err = c.forwardWithDialArg(attemptCtx, attemptTimeout, rt.upstreamHealth, upstream, primaryDialArg, data, question)
 	if honorCaller {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// The caller gave up while the exchange was running. A late
 			// answer is not evidence the caller's budget was met.
-			return nil, primaryDialArg, ctxErr
+			return nil, primaryDialArg, nil, ctxErr
 		}
 	}
 	if err == nil {
-		return respMsg, primaryDialArg, nil
+		return respMsg, primaryDialArg, source, nil
 	}
 
+	if errors.Is(err, errDnsQuestionEcho) || errors.Is(err, errDnsNotResponse) {
+		return nil, primaryDialArg, nil, err
+	}
 	primaryErr := err
 
 	// RFC 7766 §5 requires a forwarder that receives a truncated answer to
@@ -161,13 +168,13 @@ func (c *DnsController) forwardWithFallback(
 		(upstream.Scheme == dns.UpstreamScheme_TCP_UDP ||
 			((truncated || dropped) && udpUpgradeable))
 	if !canServe || primaryDialArg.l4proto != consts.L4ProtoStr_UDP {
-		return nil, primaryDialArg, primaryErr
+		return nil, primaryDialArg, nil, primaryErr
 	}
 	if honorCaller {
 		if err := ctx.Err(); err != nil {
 			// The caller's deadline/cancellation won while the primary attempt
 			// was running; do not start a second attempt it did not budget for.
-			return nil, primaryDialArg, err
+			return nil, primaryDialArg, nil, err
 		}
 	}
 
@@ -179,12 +186,12 @@ func (c *DnsController) forwardWithFallback(
 	fallbackUpstream := *upstream
 	fallbackUpstream.Scheme = dns.UpstreamScheme_TCP
 
-	fallbackDialArg, chooseErr := c.runtime().chooseBestDnsDialer(ctx, dnsRequestSnapshotFromUDPRequest(req), &fallbackUpstream)
+	fallbackDialArg, chooseErr := rt.chooseBestDnsDialer(ctx, dnsRequestSnapshotFromUDPRequest(req), &fallbackUpstream)
 	if chooseErr != nil {
-		return nil, primaryDialArg, fmt.Errorf("udp forward failed: %w; tcp fallback select failed: %w", primaryErr, chooseErr)
+		return nil, primaryDialArg, nil, fmt.Errorf("udp forward failed: %w; tcp fallback select failed: %w", primaryErr, chooseErr)
 	}
 	if fallbackDialArg == nil || fallbackDialArg.l4proto != consts.L4ProtoStr_TCP {
-		return nil, primaryDialArg, fmt.Errorf("udp forward failed: %w; tcp fallback select returned invalid network", primaryErr)
+		return nil, primaryDialArg, nil, fmt.Errorf("udp forward failed: %w; tcp fallback select returned invalid network", primaryErr)
 	}
 
 	if c.log != nil && c.log.IsLevelEnabled(logrus.DebugLevel) {
@@ -203,13 +210,10 @@ func (c *DnsController) forwardWithFallback(
 			}
 		}
 	}
-	fallbackCtx, fallbackCancel := context.WithTimeout(attemptCtx, fallbackTimeout)
-	defer fallbackCancel()
-
-	respMsg, err = c.forwardWithDialArg(fallbackCtx, &fallbackUpstream, fallbackDialArg, data)
+	respMsg, source, err = c.forwardWithDialArg(attemptCtx, fallbackTimeout, rt.upstreamHealth, &fallbackUpstream, fallbackDialArg, data, question)
 	if honorCaller {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fallbackDialArg, ctxErr
+			return nil, fallbackDialArg, nil, ctxErr
 		}
 	}
 	if err != nil {
@@ -218,7 +222,7 @@ func (c *DnsController) forwardWithFallback(
 		} else if dropped {
 			c.countDroppedRetry(false)
 		}
-		return nil, fallbackDialArg, fmt.Errorf("udp forward failed: %w; tcp fallback failed: %w", primaryErr, err)
+		return nil, fallbackDialArg, nil, fmt.Errorf("udp forward failed: %w; tcp fallback failed: %w", primaryErr, err)
 	}
 	if truncated {
 		c.reportDnsTruncatedFallback(upstream, true, primaryErr, nil)
@@ -226,7 +230,7 @@ func (c *DnsController) forwardWithFallback(
 		c.countDroppedRetry(true)
 	}
 
-	return respMsg, fallbackDialArg, nil
+	return respMsg, fallbackDialArg, source, nil
 }
 
 // dnsTruncatedFallbackLogInterval rate-limits the truncation warnings: an
@@ -636,7 +640,7 @@ func (c *DnsController) resolveForSingleflight(
 	respMsg := resolution.response
 	respMsg.Id = dnsMessage.Id
 	respMsg.Compress = true
-	if err := c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch); err != nil {
+	if err := c.storeResolvedResponse(respMsg, responseCacheKey, resolutionEpoch, resolution.source); err != nil {
 		c.noteDnsCacheStoreFailure("controller response", err)
 	}
 	return respMsg, nil
@@ -795,6 +799,7 @@ type dnsUpstreamResolution struct {
 	networkType   *dialer.NetworkType
 	upstreamIndex consts.DnsResponseOutboundIndex
 	dialArgument  *dialArgument
+	source        *dnsUpstreamSource
 }
 
 // resolveDNSUpstream obtains a DNS response without writing it to the client
@@ -810,20 +815,6 @@ func (c *DnsController) resolveDNSUpstream(
 	data = append([]byte(nil), data...) // defensive copy: callers may reuse the slice across recursive retries
 	if invokingDepth >= MaxDnsLookupDepth {
 		return nil, fmt.Errorf("too deep DNS lookup invoking (depth: %v); there may be infinite loop in your DNS response routing", MaxDnsLookupDepth)
-	}
-
-	// Question echo (RFC 5452): transaction IDs are only 16 bits, so a
-	// matching ID does not prove the reply belongs to this request. Capture
-	// the request question once; every transport funnel (UDP, TCP pipeline,
-	// DoH, DoQ) converges here, so validating the reply here guards the
-	// response cache and clients from spoofed or cross-talked answers on all
-	// upstream hops including recursive fallback.
-	var reqQuestion dnsmessage.Question
-	{
-		var reqMsg dnsmessage.Msg
-		if err := reqMsg.Unpack(data); err == nil && len(reqMsg.Question) > 0 {
-			reqQuestion = reqMsg.Question[0]
-		}
 	}
 
 	upstreamName := "asis"
@@ -854,26 +845,16 @@ func (c *DnsController) resolveDNSUpstream(
 	}
 
 	// Select best dial arguments (outbound, dialer, l4proto, ipversion, etc.)
-	dialArg, err := c.runtime().chooseBestDnsDialer(ctx, dnsRequestSnapshotFromUDPRequest(req), upstream)
+	rt := c.runtime()
+	dialArg, err := rt.chooseBestDnsDialer(ctx, dnsRequestSnapshotFromUDPRequest(req), upstream)
 	if err != nil {
 		return nil, err
 	}
 
 	// Dial and send.
-	var respMsg *dnsmessage.Msg
-	var usedDialArg *dialArgument
-	respMsg, usedDialArg, err = c.forwardWithFallback(ctx, req, upstream, dialArg, data, isAsIs)
+	respMsg, usedDialArg, source, err := c.forwardWithFallback(ctx, req, upstream, dialArg, data, isAsIs, rt)
 	if err != nil {
 		return nil, err
-	}
-	// DNSPod omits the question on some terminal errors. Inherit this request's
-	// question only for the shape questionlessTerminalReply allows, so the echo
-	// check below still rejects every reply that could carry another query's data.
-	if questionlessTerminalReply(respMsg) && reqQuestion.Name != "" {
-		respMsg.Question = []dnsmessage.Question{reqQuestion}
-	}
-	if reqQuestion.Name != "" && !questionEchoMatches(reqQuestion, respMsg) {
-		return nil, fmt.Errorf("upstream %v reply does not echo the request question (possible spoofing or upstream cross-talk); dropped", upstreamName)
 	}
 
 	networkType := &dialer.NetworkType{
@@ -883,8 +864,7 @@ func (c *DnsController) resolveDNSUpstream(
 		UdpHealthDomain: dialer.UdpHealthDomainDns,
 	}
 
-	// Route response.
-	rt := c.runtime()
+	// Route response using the same runtime that selected the upstream path.
 	if rt == nil || rt.routing == nil {
 		return nil, fmt.Errorf("dns routing is not configured")
 	}
@@ -931,5 +911,6 @@ func (c *DnsController) resolveDNSUpstream(
 		networkType:   networkType,
 		upstreamIndex: upstreamIndex,
 		dialArgument:  usedDialArg,
+		source:        source,
 	}, nil
 }

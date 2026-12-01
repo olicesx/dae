@@ -106,6 +106,8 @@ func (c *relayCore) run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	relayTrim.enter()
+	defer relayTrim.leave()
 	ctx, cancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
 

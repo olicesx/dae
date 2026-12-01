@@ -191,4 +191,16 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // segment on its own, granted only to conns quic-go can batch-read and
 // address, so a host-name server behind the FullCone dialer stays on the
 // per-packet path; the wire format is unchanged.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261130141843-a356eb0d4bb4
+// This pin also makes read deadlines follow the net.Conn contract instead of
+// the two opposite wrong shapes they had. udphop ignored the deadline: it only
+// reached the socket, and recvLoop treats a timeout on a live conn as
+// transient, so a blocked read never returned. TUIC and Hysteria2 UDP closed
+// the whole association on a read deadline, because SetReadDeadline delegated
+// to the session-wide SetDeadline timer; a bounded read therefore took every
+// multiplexed flow down with it. Read deadlines are now enforced per read and
+// leave the association alive, while the write deadline keeps its declared
+// destructive semantics. netproxy.ReadDeadlineBehavior declares that variant,
+// netproxy/nettest measures it, and an AST guard keeps wrappers from erasing
+// the declaration. quic-go's Transport.Close wakes its receive loop with
+// SetReadDeadline, so the udphop fix also restores that close path.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261201090553-625ebf73390f

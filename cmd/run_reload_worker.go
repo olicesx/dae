@@ -8,7 +8,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -41,12 +40,11 @@ type reloadWorker struct {
 	// Run's original local variables; the signal loop advances c, conf,
 	// currCancel, and listener after publishing a candidate generation, and
 	// this worker swaps log when a reload changes the log level.
-	log         *logrus.Logger
-	conf        *config.Config
-	c           *control.ControlPlane
-	currCancel  context.CancelFunc
-	listener    *control.Listener
-	pprofServer *http.Server
+	log        *logrus.Logger
+	conf       *config.Config
+	c          *control.ControlPlane
+	currCancel context.CancelFunc
+	listener   *control.Listener
 }
 
 // currentRuntimeGeneration returns the supervisor's active generation when it
@@ -520,10 +518,6 @@ func (w *reloadWorker) run() {
 		w.reloadManager.setPendingReloadMetadata(reloadStartedAt, reloadStartedAtMono)
 		w.reloadManager.beginHandoff()
 		releaseReloadTransition()
-
-		if err := w.reloadManager.refreshPprofServer(&w.pprofServer, newConf.Global.PprofPort); err != nil {
-			w.log.WithError(err).Warnln("[Reload] Failed to apply pprof port")
-		}
 
 		notifyRunStateChange(w.runStateChanges)
 

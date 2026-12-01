@@ -9,6 +9,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/daeuniverse/outbound/netproxy"
 )
@@ -29,10 +30,41 @@ var relayCopyBufferPool = sync.Pool{
 	},
 }
 
+// relayBlockingBufferSize is the read buffer of a relay direction that has to
+// block in Read, that is a source without a readiness (see relayReadinessFor).
+// Such a source returns one decryption unit per Read whatever the buffer
+// size: a TLS record, a VMess chunk or a Shadowsocks chunk is at most 16 KiB.
+// Half of relayCopyBufferSize therefore reads the same number of times while
+// halving what an idle direction pins. The readiness and gather paths keep
+// relayCopyBufferSize, which must stay a multiple of the anytls frame payload.
+const relayBlockingBufferSize = 16 << 10
+
+// A blocking direction parks on a relayStageBufferSize stage while its peer
+// is quiet. relayStageIdle is how long a read must have waited for the peer
+// to count as quiet: after such a wait the direction returns the full-size
+// buffer and reads into the stage again, and the first stage read that fills
+// up borrows the full-size buffer back for the rest of the burst. One extra
+// read per quiet wake-up is the whole cost; a bulk transfer never pays it,
+// because its reads return without waiting.
+const (
+	relayStageBufferSize = 4 << 10
+	relayStageIdle       = 200 * time.Millisecond
+)
+
+var relayBlockingBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, relayBlockingBufferSize)
+		return &b
+	},
+}
+
+// relayNow is the clock of relayCopyBlocking; tests replace it.
+var relayNow = time.Now
+
 // relayReadiness lets a relay direction park without holding a copy buffer.
 //
 // A copy loop that blocks in Read has to keep the buffer it handed to that
-// Read, so an idle direction pins relayCopyBufferSize for as long as the
+// Read, so an idle direction pins its read buffer for as long as the
 // connection lives. With a readiness the loop instead parks in wait, which
 // holds no buffer, and borrows the full-size buffer only for reads that are
 // known not to block. Reads stay full-size, so an active transfer behaves
@@ -97,12 +129,15 @@ func relayCopyLoop(ctx context.Context, dst netproxy.Conn, src netproxy.Conn, re
 // ready, when non-nil, lets the loop park without a buffer: as long as the
 // source reports pending data the loop reads straight on, and only when
 // nothing is readable does it wait on the source before borrowing the buffer.
-// Without a readiness the loop keeps the plain blocking read, which is the
-// only safe choice for a source that may hold unread bytes in a userspace
-// buffer (see relayReadinessFor).
+// Without a readiness the source may hold unread bytes in a userspace buffer
+// (see relayReadinessFor), so only a Read can tell; that loop is
+// relayCopyBlocking.
 func relayCopyStream(ctx context.Context, dst io.Writer, src io.Reader, ready *relayReadiness, record func(int64), onActive func(int64)) (written int64, err error) {
 	record = normalizeTrafficRecord(record)
 	onActive = normalizeTrafficRecord(onActive)
+	if ready == nil {
+		return relayCopyBlocking(ctx, dst, src, record, onActive)
+	}
 	for {
 		// Check context cancellation. relayCore.run ensures ctx is never nil.
 		if cerr := ctx.Err(); cerr != nil {
@@ -120,6 +155,59 @@ func relayCopyStream(ctx context.Context, dst io.Writer, src io.Reader, ready *r
 				return written, nil
 			}
 			return written, rerr
+		}
+	}
+}
+
+// relayCopyBlocking copies src into dst with one Write per Read until EOF or
+// a terminal error. It starts on the stage buffer, borrows a full-size buffer
+// once a read fills the stage, and returns it after a read that waited for a
+// quiet peer, so an idle direction pins relayStageBufferSize rather than a
+// full read buffer. record and onActive must be non-nil.
+func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record func(int64), onActive func(int64)) (written int64, err error) {
+	stage := make([]byte, relayStageBufferSize)
+	var fullPtr *[]byte
+	release := func() {
+		if fullPtr != nil {
+			relayBlockingBufferPool.Put(fullPtr)
+			fullPtr = nil
+		}
+	}
+	defer release()
+	for {
+		if cerr := ctx.Err(); cerr != nil {
+			return written, cerr
+		}
+		buf := stage
+		if fullPtr != nil {
+			buf = *fullPtr
+		}
+		start := relayNow()
+		nr, er := src.Read(buf)
+		waited := relayNow().Sub(start)
+		if nr > 0 {
+			nw, werr := relayWriteOnce(dst, buf[:nr], record, onActive)
+			written += int64(nw)
+			if werr != nil {
+				return written, werr
+			}
+			if nw < nr {
+				return written, io.ErrShortWrite
+			}
+		}
+		if er != nil {
+			if er == io.EOF {
+				return written, nil
+			}
+			return written, er
+		}
+		switch {
+		case fullPtr != nil:
+			if waited >= relayStageIdle {
+				release()
+			}
+		case nr == len(stage):
+			fullPtr = relayBlockingBufferPool.Get().(*[]byte)
 		}
 	}
 }

@@ -203,4 +203,7 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // netproxy/nettest measures it, and an AST guard keeps wrappers from erasing
 // the declaration. quic-go's Transport.Close wakes its receive loop with
 // SetReadDeadline, so the udphop fix also restores that close path.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261201090553-625ebf73390f
+// The probe now carries its own negative controls, so the instrument the three
+// conformance tests trust is itself tested, and TestCloseDuringDialCancelsHandshake
+// no longer decides by coin flip whether the dial took the cancellation branch.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261201093411-894f5cbaa14d

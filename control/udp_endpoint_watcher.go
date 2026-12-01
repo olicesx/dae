@@ -6,6 +6,8 @@
 package control
 
 import (
+	stderrors "errors"
+	"io"
 	"time"
 
 	"github.com/daeuniverse/dae/common/consts"
@@ -14,6 +16,10 @@ import (
 	"github.com/daeuniverse/outbound/pool"
 	"github.com/sirupsen/logrus"
 )
+
+// udpFallbackMaxReadSize is the read buffer a polling endpoint uses after its
+// transport dropped a datagram as oversized: the largest UDP payload.
+const udpFallbackMaxReadSize = udpIngressMaxDatagramSize
 
 // startTransportReceiver registers the endpoint's reply handler with a
 // transport-owned packet receiver ("push mode"). The transport then delivers
@@ -246,7 +252,9 @@ func (ue *UdpEndpoint) startReadLoop() {
 	var senderStop chan struct{}
 	var senderDone chan struct{}
 
-	buf := pool.GetFullCap(consts.EthernetMtu)
+	// readSize grows once, after the transport drops a datagram as oversized.
+	readSize := consts.EthernetMtu
+	buf := pool.GetFullCap(readSize)
 	defer func() {
 		// The read loop owns exactly one buffer at a time: buf is replaced only
 		// after its ownership has been transferred to a reply consumer, so this
@@ -263,6 +271,21 @@ func (ue *UdpEndpoint) startReadLoop() {
 			if ue.applyUpstreamReadErrorPolicy(err, ue.retire) {
 				ue.logEndpointExit(err, "read loop")
 				break
+			}
+			// A short-buffer drop means the transport drained a datagram
+			// larger than this loop's buffer. Only the datagrams after it
+			// can be saved: read those with a max-size buffer from now on.
+			if stderrors.Is(err, io.ErrShortBuffer) && readSize < udpFallbackMaxReadSize {
+				readSize = udpFallbackMaxReadSize
+				if ue.log != nil && ue.log.IsLevelEnabled(logrus.DebugLevel) {
+					ue.log.WithFields(logrus.Fields{
+						"lAddr":      ue.lAddr.String(),
+						"dialer":     ue.Dialer.Property().Name,
+						"proxy_addr": ue.DialTarget,
+					}).Debug("[UdpEndpoint] Enlarged the read buffer after an oversized datagram was dropped")
+				}
+				putUdpEndpointReplyData(buf)
+				buf = pool.GetFullCap(readSize)
 			}
 			continue
 		}
@@ -296,7 +319,7 @@ func (ue *UdpEndpoint) startReadLoop() {
 		queued := takeUdpEndpointReply(reply.data, reply.from)
 		select {
 		case replyCh <- queued:
-			buf = pool.GetFullCap(consts.EthernetMtu)
+			buf = pool.GetFullCap(readSize)
 		case <-senderStop:
 			recycleUdpEndpointReply(queued, false)
 			return

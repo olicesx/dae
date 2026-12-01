@@ -328,6 +328,19 @@ func TestHandlePkt_ProxyBackedSoftReadLoopExitRedialsFreshEndpoint(t *testing.T)
 		t.Fatal("timed out waiting for simulated soft read exit")
 	}
 
+	// readExitCh fires inside the simulated ReadFrom, before the error reaches
+	// the endpoint, so it only proves the error was handed over. Wait for the
+	// endpoint to actually retire: otherwise the next packet can still find and
+	// reuse the endpoint that is about to be retired, which made this test fail
+	// roughly one run in a hundred.
+	retireDeadline := time.Now().Add(2 * time.Second)
+	for !ue.dead.Load() && time.Now().Before(retireDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !ue.dead.Load() {
+		t.Fatal("endpoint did not retire after the simulated soft read exit")
+	}
+
 	if err := cp.handlePktWithPrefetch(payload, src, dst, routingResult, flowDecision, nil, UdpEndpointKey{}, false); err != nil {
 		t.Fatalf("second handlePkt after soft read exit: %v", err)
 	}
@@ -347,6 +360,16 @@ func TestHandlePkt_ProxyBackedSoftReadLoopExitRedialsFreshEndpoint(t *testing.T)
 	}
 	if got := conn2.writeCalls.Load(); got != 1 {
 		t.Fatalf("second conn WriteTo calls after redial = %d, want 1", got)
+	}
+	// markRetiredFromReceiver releases the conn on a fresh goroutine so Close can
+	// wait for the reply sender to drain without deadlocking on it (see
+	// udp_endpoint_lifecycle.go), so the release is not observable
+	// synchronously here. Asserting on it immediately raced that goroutine and
+	// failed about one run in fifty. Wait for the release, then still require
+	// exactly one close so a double close keeps failing.
+	closeDeadline := time.Now().Add(2 * time.Second)
+	for conn1.closeCalls.Load() == 0 && time.Now().Before(closeDeadline) {
+		time.Sleep(time.Millisecond)
 	}
 	if got := conn1.closeCalls.Load(); got != 1 {
 		t.Fatalf("first conn close calls = %d, want 1", got)

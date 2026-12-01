@@ -82,16 +82,13 @@ func tryRelayGatherWrite(ctx context.Context, dst netproxy.Conn, src netproxy.Co
 	}
 	bufPtr := relayCopyBufferPool.Get().(*[]byte)
 	buf := *bufPtr
-	// The coalescing buffer must not outlive the prefix flush: the streaming
-	// continuation parks for the conn's life and owns its buffers, so keeping
-	// this 32 KiB checked out would pin it per idle connection.
-	released := false
+	// The deferred release stays live while the streaming continuation runs.
+	// Clear its reference when returning the coalescing buffer to the pool.
 	releaseBuf := func() {
-		if released {
-			return
+		if bufPtr != nil {
+			relayCopyBufferPool.Put(bufPtr)
+			bufPtr = nil
 		}
-		released = true
-		relayCopyBufferPool.Put(bufPtr)
 	}
 	defer releaseBuf()
 

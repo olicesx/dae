@@ -15,12 +15,15 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/daeuniverse/dae/component/sniffing"
+	"github.com/daeuniverse/outbound/netproxy"
 	"golang.org/x/sys/unix"
 )
 
@@ -645,6 +648,71 @@ func TestRelaySteadyGatherParksInWaitWithoutBuffer(t *testing.T) {
 	// Three reads carry the data, a fourth returns EOF: all full-size.
 	if reads != 4 || flushes.Load() != 1 {
 		t.Fatalf("reads=%d flushes=%d, want 4 full-size reads in 1 flush", reads, flushes.Load())
+	}
+}
+
+// TestRelayIdleReleasesWriteBuffers pins that a relay direction which has
+// written data and then gone idle keeps no reference to the copy buffers it
+// returned to the pool: the steady gather engine through its segment and
+// view slices, and the prefix path through the release closure. A stale
+// reference pins a full 32 KiB buffer per idle direction.
+func TestRelayIdleReleasesWriteBuffers(t *testing.T) {
+	withSteadyGather(t, true)
+	for _, path := range []string{"steady gather", "prefix"} {
+		t.Run(path, func(t *testing.T) {
+			input := &fakeRelaySrc{}
+			var src netproxy.Conn = input
+			copyRelay := relaySteadyGatherCopy
+			if path == "prefix" {
+				client, server := net.Pipe()
+				t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+				src = &prefixedConn{Conn: client, prefix: []byte("test")}
+				copyRelay = tryRelayGatherWrite
+			} else {
+				input.queue([]byte("test"))
+			}
+			ready := newFakeReadiness(input)
+			ready.err = net.ErrClosed
+			withReadiness(t, ready.readiness())
+
+			// Drain pool entries left by other tests, then observe the new
+			// backing array without keeping it alive ourselves.
+			runtime.GC()
+			runtime.GC()
+			newBuffer := relayCopyBufferPool.New
+			refs := make(chan weak.Pointer[byte], 1)
+			relayCopyBufferPool.New = func() any {
+				buf := newBuffer().(*[]byte)
+				select {
+				case refs <- weak.Make(&(*buf)[0]):
+				default:
+				}
+				return buf
+			}
+			t.Cleanup(func() { relayCopyBufferPool.New = newBuffer })
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _, _ = copyRelay(context.Background(), &fakeRelayDst{}, src, nil, nil)
+			}()
+			defer func() {
+				close(ready.gate)
+				awaitDone(t, done, "relay")
+			}()
+			awaitWait(t, ready)
+			select {
+			case ref := <-refs:
+				// Evict the returned buffer from both generations of sync.Pool.
+				runtime.GC()
+				runtime.GC()
+				if ref.Value() != nil {
+					t.Fatal("idle relay still references the returned write buffer")
+				}
+			default:
+				t.Fatal("relay did not borrow a tracked buffer")
+			}
+		})
 	}
 }
 

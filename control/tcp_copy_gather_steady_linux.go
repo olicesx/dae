@@ -118,13 +118,15 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 	segs := make([]gatherSeg, 0, relayGatherMaxSegments)
 	views := make([][]byte, 0, relayGatherMaxSegments)
 	total := 0
-	// Pool discipline: every checked-out buffer is tracked in segs and
-	// returned exactly once on every return path (flush resets segs after
-	// returning its buffers; the defer covers early returns).
+	// Drop both sets of references before the copy loop parks. Truncating
+	// the slices alone leaves the buffers reachable through their arrays.
 	releaseSegs := func() {
+		clear(views)
+		views = views[:0]
 		for i := range segs {
 			relayCopyBufferPool.Put(segs[i].bufPtr)
 		}
+		clear(segs)
 		segs = segs[:0]
 	}
 	defer releaseSegs()
@@ -133,7 +135,6 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 		if len(segs) == 0 {
 			return nil
 		}
-		views = views[:0]
 		for i := range segs {
 			views = append(views, segs[i].view)
 		}

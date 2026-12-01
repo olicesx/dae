@@ -100,6 +100,9 @@ type udpTaskQueueTrace struct {
 	// (or an append under one) would change the very timing under study.
 	written atomic.Uint64
 	ring    [udpTaskTraceCap]udpTaskTraceEvent
+	// beforeRetire, when set, runs on the convoy between the lock-free idle
+	// pre-check and retireIfIdle; it lets a test hold that window open.
+	beforeRetire func(*UdpTaskQueue)
 }
 
 type udpTaskTraceEvent struct {
@@ -359,6 +362,22 @@ func (q *UdpTaskQueue) safeTimerReset(timer *time.Timer) {
 	timer.Reset(q.agingTime)
 }
 
+// retireIfIdle locks the queue against new acquisitions once it is idle:
+// empty of pending tasks and without an in-flight producer. The emptiness
+// check and the CAS share enqueueMu with a producer's publication (see
+// enqueue), and acquireQueue raises refs before taking that lock. Without
+// it, an EmitTask that lands between the caller's lock-free pre-check and
+// the CAS retires a queue that still holds an accepted task, which
+// drainAndRelease then discards outside the drop accounting.
+func (q *UdpTaskQueue) retireIfIdle() bool {
+	q.enqueueMu.Lock()
+	defer q.enqueueMu.Unlock()
+	if len(q.ch) > 0 || q.overflowLen.Load() > 0 {
+		return false
+	}
+	return q.refs.CompareAndSwap(0, -1000000)
+}
+
 func (q *UdpTaskQueue) convoy() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -429,9 +448,12 @@ func (q *UdpTaskQueue) convoy() {
 				q.safeTimerReset(timer)
 				continue
 			}
+			if tr := q.p.traceOf(); tr != nil && tr.beforeRetire != nil {
+				tr.beforeRetire(q)
+			}
 
-			// CAS refs to lock out new acquireQueue while the queue is removed
-			if !q.refs.CompareAndSwap(0, -1000000) {
+			// Lock new acquireQueue calls out while the queue is removed.
+			if !q.retireIfIdle() {
 				q.safeTimerReset(timer)
 				continue
 			}

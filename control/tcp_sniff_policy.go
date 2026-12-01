@@ -88,8 +88,24 @@ func (c *prefixedConn) TakeRelaySegments() [][]byte {
 	return [][]byte{prefix}
 }
 
-func (c *prefixedConn) CopyRelayRemainder(ctx context.Context, dst io.Writer, buf []byte, record func(int64), onActive func(int64)) (int64, error) {
-	return relayCopyDirect(ctx, dst, c.Conn, buf, record, onActive)
+func (c *prefixedConn) CopyRelayRemainder(ctx context.Context, dst io.Writer, record func(int64), onActive func(int64)) (int64, error) {
+	record = normalizeTrafficRecord(record)
+	onActive = normalizeTrafficRecord(onActive)
+	var written int64
+	// The relay takes the prefix before handing the conn over; drain any
+	// leftover first, because the readiness below only watches the socket.
+	if head := c.TakeRelayPrefix(); len(head) > 0 {
+		nw, werr := relayWriteOnce(dst, head, record, onActive)
+		written += int64(nw)
+		if werr != nil {
+			return written, werr
+		}
+		if nw < len(head) {
+			return written, io.ErrShortWrite
+		}
+	}
+	n, err := relayCopyStream(ctx, dst, c.Conn, relayReadinessFor(c), record, onActive)
+	return written + n, err
 }
 
 // TakeRelayPrefix returns the remaining prefetched bytes and marks them as

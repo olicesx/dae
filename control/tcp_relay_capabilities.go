@@ -19,10 +19,13 @@ type relaySegmentSource interface {
 }
 
 type relayContinuationSource interface {
-	// CopyRelayRemainder receives the owning relay's ctx so long-running
-	// fast paths inside implementers observe cancellation instead of
-	// outliving the flow.
-	CopyRelayRemainder(ctx context.Context, dst io.Writer, buf []byte, record func(int64), onActive func(int64)) (int64, error)
+	// CopyRelayRemainder streams the rest of the flow after the relay has
+	// taken the implementer's prefix. It receives the owning relay's ctx so
+	// long-running fast paths inside implementers observe cancellation
+	// instead of outliving the flow, and owns its buffers: nothing it borrows
+	// from the pools may outlive the copy, because it parks for the rest of
+	// the connection.
+	CopyRelayRemainder(ctx context.Context, dst io.Writer, record func(int64), onActive func(int64)) (int64, error)
 }
 
 type relayPrefixSource interface {

@@ -686,12 +686,12 @@ func (c *bufioConn) TakeRelayPrefix() []byte {
 	return prefix
 }
 
-func (c *bufioConn) CopyRelayRemainder(ctx context.Context, dst io.Writer, buf []byte, record func(int64), onActive func(int64)) (int64, error) {
+func (c *bufioConn) CopyRelayRemainder(ctx context.Context, dst io.Writer, record func(int64), onActive func(int64)) (int64, error) {
 	if c == nil {
 		return 0, nil
 	}
 	if c.reader == nil {
-		return relayCopyDirect(ctx, dst, c.Conn, buf, record, onActive)
+		return relayCopyStream(ctx, dst, c.Conn, relayReadinessFor(c), record, onActive)
 	}
 
 	// Once buffered bytes are drained we can resume directly on the underlying
@@ -704,10 +704,13 @@ func (c *bufioConn) CopyRelayRemainder(ctx context.Context, dst io.Writer, buf [
 				}
 			}
 		}
-		return relayCopyDirect(ctx, dst, c.Conn, buf, record, onActive)
+		return relayCopyStream(ctx, dst, c.Conn, relayReadinessFor(c), record, onActive)
 	}
 
-	return relayCopyDirect(ctx, dst, c.reader, buf, record, onActive)
+	// The readiness counts the reader's buffered bytes as pending, so
+	// parking on the socket stays correct while reads are served from the
+	// reader.
+	return relayCopyStream(ctx, dst, c.reader, relayReadinessFor(c), record, onActive)
 }
 
 func (c *bufioConn) Read(b []byte) (int, error) {

@@ -8,11 +8,9 @@ package control
 import (
 	"context"
 	"io"
-	"os"
 	"sync"
 
 	"github.com/daeuniverse/outbound/netproxy"
-	"github.com/sirupsen/logrus"
 )
 
 // relayCopyBufferSize must stay an integer multiple of the anytls
@@ -24,50 +22,29 @@ import (
 // advances and that test breaks the build, retune this constant too.
 const relayCopyBufferSize = 32 << 10
 
-// relayStagedBufferSize is the buffer a relay direction blocks on. A relay
-// holds its read buffer for as long as the direction is parked, so the buffer
-// behind the blocking read is the per-idle-connection cost of a proxied
-// connection: blocking on relayCopyBufferSize costs 2 x 32 KiB per idle
-// connection, which dominates the resident footprint at connection counts in
-// the thousands. A staged read keeps that at 2 x 4 KiB; the full-size buffer
-// is still borrowed for every read the source can satisfy without blocking, so
-// bulk throughput is unchanged.
-const relayStagedBufferSize = 4 << 10
+var relayCopyBufferPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, relayCopyBufferSize)
+		return &b
+	},
+}
 
-var (
-	relayCopyBufferPool = sync.Pool{
-		New: func() any {
-			b := make([]byte, relayCopyBufferSize)
-			return &b
-		},
-	}
-	relayStagedBufferPool = sync.Pool{
-		New: func() any {
-			b := make([]byte, relayStagedBufferSize)
-			return &b
-		},
-	}
-	// relayStagedBufferEnabled gates the staged read path. Set
-	// DAE_TCP_RELAY_STAGE_BUFFER=0 to block on the full copy buffer instead.
-	relayStagedBufferEnabled = envOverrideBool("DAE_TCP_RELAY_STAGE_BUFFER", true)
-)
-
-// envOverrideBool applies an optional process-level boolean override for
-// experimental toggles that are not exposed through the config grammar.
-func envOverrideBool(name string, def bool) bool {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return def
-	}
-	switch raw {
-	case "1", "true", "TRUE", "True":
-		return true
-	case "0", "false", "FALSE", "False":
-		return false
-	default:
-		logrus.StandardLogger().Warnf("invalid %s=%q, using default %v", name, raw, def)
-		return def
-	}
+// relayReadiness lets a relay direction park without holding a copy buffer.
+//
+// A copy loop that blocks in Read has to keep the buffer it handed to that
+// Read, so an idle direction pins relayCopyBufferSize for as long as the
+// connection lives. With a readiness the loop instead parks in wait, which
+// holds no buffer, and borrows the full-size buffer only for reads that are
+// known not to block. Reads stay full-size, so an active transfer behaves
+// exactly as before.
+type relayReadiness struct {
+	// pending reports whether a Read on the source returns without
+	// blocking. It must be complete: false means no byte is readable at
+	// all, otherwise the loop would park in wait while data is waiting.
+	pending func() bool
+	// wait blocks until the source's socket is readable and reports the
+	// socket error (including close and deadline) that ended the wait.
+	wait func() error
 }
 
 func noopTrafficRecord(int64) {}
@@ -108,166 +85,71 @@ func (defaultRelayCopyEngine) Copy(ctx context.Context, dst netproxy.Conn, src n
 	return relayCopyLoop(ctx, dst, src, record, onActive)
 }
 
-// relayCopyLoop relays src to dst until EOF or a terminal error. The loop owns
-// its buffers: it parks on the staging buffer and borrows the full-size copy
-// buffer only for data the source can already satisfy (see
-// relayStagedBufferSize). Sources without a pending-data signal keep a
-// full-size blocking read: for them a staged read would also chunk bulk
-// traffic down to the staging size, paying copies and write syscalls for no
-// memory to gain.
-func relayCopyLoop(ctx context.Context, dst netproxy.Conn, src netproxy.Conn, record func(int64), onActive func(int64)) (written int64, err error) {
+// relayCopyLoop relays src to dst until EOF or a terminal error.
+func relayCopyLoop(ctx context.Context, dst netproxy.Conn, src netproxy.Conn, record func(int64), onActive func(int64)) (int64, error) {
+	return relayCopyStream(ctx, dst, src, relayReadinessFor(src), record, onActive)
+}
+
+// relayCopyStream copies src into dst with one Write per Read until EOF or a
+// terminal error, and keeps a copy buffer checked out only for the duration
+// of a read/write cycle.
+//
+// ready, when non-nil, lets the loop park without a buffer: as long as the
+// source reports pending data the loop reads straight on, and only when
+// nothing is readable does it wait on the source before borrowing the buffer.
+// Without a readiness the loop keeps the plain blocking read, which is the
+// only safe choice for a source that may hold unread bytes in a userspace
+// buffer (see relayReadinessFor).
+func relayCopyStream(ctx context.Context, dst io.Writer, src io.Reader, ready *relayReadiness, record func(int64), onActive func(int64)) (written int64, err error) {
 	record = normalizeTrafficRecord(record)
 	onActive = normalizeTrafficRecord(onActive)
-
-	if !(relayStagedBufferEnabled && relaySourceReportsPending(src)) {
-		bufPtr := relayCopyBufferPool.Get().(*[]byte)
-		defer relayCopyBufferPool.Put(bufPtr)
-		buf := *bufPtr
-		for {
-			// Check context cancellation. relayCore.run ensures ctx is never nil.
-			if cerr := ctx.Err(); cerr != nil {
-				return written, cerr
-			}
-
-			nr, er := src.Read(buf)
-			if nr > 0 {
-				nw, ew := dst.Write(buf[:nr])
-				written += int64(nw)
-				if nw > 0 {
-					record(int64(nw))
-					onActive(int64(nw))
-				}
-				if ew != nil {
-					return written, ew
-				}
-				if nw < nr {
-					return written, io.ErrShortWrite
-				}
-			}
-			if er != nil {
-				if er == io.EOF {
-					return written, nil
-				}
-				return written, er
-			}
-		}
-	}
-
-	stagePtr := relayStagedBufferPool.Get().(*[]byte)
-	defer relayStagedBufferPool.Put(stagePtr)
-	stage := *stagePtr
 	for {
+		// Check context cancellation. relayCore.run ensures ctx is never nil.
 		if cerr := ctx.Err(); cerr != nil {
 			return written, cerr
 		}
-
-		nr, er := src.Read(stage)
-		if nr > 0 {
-			nw, ew := dst.Write(stage[:nr])
-			written += int64(nw)
-			if nw > 0 {
-				record(int64(nw))
-				onActive(int64(nw))
-			}
-			if ew != nil {
-				return written, ew
-			}
-			if nw < nr {
-				return written, io.ErrShortWrite
-			}
-			// The burst continues with data that has already arrived: borrow
-			// the full-size buffer for exactly that drain and return it before
-			// the loop parks again on the staging buffer.
-			if relayCopyHasMoreBuffered(src) {
-				bufPtr := relayCopyBufferPool.Get().(*[]byte)
-				buf := *bufPtr
-				n, e := relayCopyDrainBuffered(ctx, dst, src, buf, record, onActive)
-				relayCopyBufferPool.Put(bufPtr)
-				written += n
-				if e != nil {
-					if e == io.EOF {
-						return written, nil
-					}
-					return written, e
-				}
+		if ready != nil && !ready.pending() {
+			if werr := ready.wait(); werr != nil {
+				return written, werr
 			}
 		}
-		if er != nil {
-			if er == io.EOF {
+		n, rerr := relayCopyOnce(dst, src, record, onActive)
+		written += n
+		if rerr != nil {
+			if rerr == io.EOF {
 				return written, nil
 			}
-			return written, er
+			return written, rerr
 		}
 	}
 }
 
-// relayCopyDrainBuffered copies the part of a burst that the source can
-// already satisfy, so the caller never parks while holding the full-size copy
-// buffer. record and onActive must be non-nil.
-func relayCopyDrainBuffered(ctx context.Context, dst netproxy.Conn, src netproxy.Conn, buf []byte, record func(int64), onActive func(int64)) (written int64, err error) {
-	for relayCopyHasMoreBuffered(src) {
-		if cerr := ctx.Err(); cerr != nil {
-			return written, cerr
+// relayCopyOnce performs one full-size read/write cycle and returns the
+// buffer before it returns.
+func relayCopyOnce(dst io.Writer, src io.Reader, record func(int64), onActive func(int64)) (written int64, err error) {
+	bufPtr := relayCopyBufferPool.Get().(*[]byte)
+	defer relayCopyBufferPool.Put(bufPtr)
+	nr, er := src.Read(*bufPtr)
+	if nr > 0 {
+		nw, werr := relayWriteOnce(dst, (*bufPtr)[:nr], record, onActive)
+		written = int64(nw)
+		if werr != nil {
+			return written, werr
 		}
-		nr, er := src.Read(buf)
-		if nr > 0 {
-			nw, ew := dst.Write(buf[:nr])
-			written += int64(nw)
-			if nw > 0 {
-				record(int64(nw))
-				onActive(int64(nw))
-			}
-			if ew != nil {
-				return written, ew
-			}
-			if nw < nr {
-				return written, io.ErrShortWrite
-			}
-		} else if er == nil {
-			return written, nil
-		}
-		if er != nil {
-			return written, er
+		if nw < nr {
+			return written, io.ErrShortWrite
 		}
 	}
-	return written, nil
+	return written, er
 }
 
-// relayCopyDirect copies from src to dst using the provided buf. ctx carries
-// the owning relay's cancellation so continuation slow paths observe it like
-// relayCopyLoop does instead of relying solely on socket close.
-// buf must be non-empty and is typically obtained from relayCopyBufferPool.
-func relayCopyDirect(ctx context.Context, dst io.Writer, src io.Reader, buf []byte, record func(int64), onActive func(int64)) (written int64, err error) {
-	record = normalizeTrafficRecord(record)
-	onActive = normalizeTrafficRecord(onActive)
-	for {
-		// relayCore.run guarantees a non-nil ctx at the interface boundary;
-		// tolerate nil defensively for direct callers.
-		if ctx != nil {
-			if cerr := ctx.Err(); cerr != nil {
-				return written, cerr
-			}
-		}
-		nr, er := src.Read(buf)
-		if nr > 0 {
-			nw, ew := dst.Write(buf[:nr])
-			written += int64(nw)
-			if nw > 0 {
-				record(int64(nw))
-				onActive(int64(nw))
-			}
-			if ew != nil {
-				return written, ew
-			}
-			if nw < nr {
-				return written, io.ErrShortWrite
-			}
-		}
-		if er != nil {
-			if er == io.EOF {
-				return written, nil
-			}
-			return written, er
-		}
+// relayWriteOnce writes p and accounts it. record and onActive must be
+// non-nil.
+func relayWriteOnce(dst io.Writer, p []byte, record func(int64), onActive func(int64)) (int, error) {
+	nw, err := dst.Write(p)
+	if nw > 0 {
+		record(int64(nw))
+		onActive(int64(nw))
 	}
+	return nw, err
 }

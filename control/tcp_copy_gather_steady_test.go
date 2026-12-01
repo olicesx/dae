@@ -8,15 +8,19 @@
 package control
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/daeuniverse/dae/component/sniffing"
 	"golang.org/x/sys/unix"
 )
 
@@ -53,7 +57,7 @@ func (s *fakeRelaySrc) Read(b []byte) (int, error) {
 		if len(s.reads) > 0 {
 			// Stream semantics: a read copies at most len(b) bytes and keeps
 			// the rest queued, so a source whose records are larger than the
-			// caller's buffer (the staged relay buffer) loses nothing.
+			// caller's buffer loses nothing.
 			n := copy(b, s.reads[0])
 			if n < len(s.reads[0]) {
 				s.reads[0] = s.reads[0][n:]
@@ -371,7 +375,7 @@ func TestRelaySteadyGatherBatchesThroughBufferedSignal(t *testing.T) {
 }
 
 // readSizeSrc records the buffer length handed to every Read so a test can
-// pin which buffer a parked relay direction blocks on.
+// pin which buffer a relay direction blocks on.
 type readSizeSrc struct {
 	fakeRelaySrc
 	sizes chan int
@@ -385,134 +389,378 @@ func (s *readSizeSrc) Read(b []byte) (int, error) {
 	return s.fakeRelaySrc.Read(b)
 }
 
-// bufferedReadSizeSrc adds the userspace-pending capability to readSizeSrc,
-// which is the shape of a wrapped transport that can report buffered data.
-type bufferedReadSizeSrc struct {
-	readSizeSrc
-	hint int
+func (s *fakeRelaySrc) hasQueued() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.reads) > 0
 }
 
-func (s *bufferedReadSizeSrc) ReadBuffered() int { return s.hint }
+// fakeReadiness is a readiness a test drives by hand: pending mirrors the
+// source's queue and wait blocks until the test opens the gate.
+type fakeReadiness struct {
+	pending func() bool
+	gate    chan struct{}
+	entered chan struct{}
+	waits   atomic.Int32
+	err     error
+}
 
-// TestRelayStagedReadBoundsParkedBuffer pins the per-idle-connection cost of a
-// relay direction: a source that can report pending data is read into the
-// staging buffer while parked, so an idle proxied connection pins 4 KiB per
-// direction instead of the 32 KiB copy buffer.
-func TestRelayStagedReadBoundsParkedBuffer(t *testing.T) {
-	withSteadyGather(t, true)
-	src := &bufferedReadSizeSrc{readSizeSrc: readSizeSrc{sizes: make(chan int, 8)}}
-	dst := &fakeRelayDst{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _, _ = relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
-	}()
-	select {
-	case size := <-src.sizes:
-		if size != relayStagedBufferSize {
-			t.Fatalf("parked read buffer=%d, want %d", size, relayStagedBufferSize)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("relay did not issue its first read")
+func newFakeReadiness(src *fakeRelaySrc) *fakeReadiness {
+	return &fakeReadiness{
+		pending: func() bool { return src.hasQueued() },
+		gate:    make(chan struct{}),
+		entered: make(chan struct{}, 16),
 	}
-	src.queue(rec(64, 'k'))
-	src.markEOF()
+}
+
+// readiness exposes the fake as the readiness the copy loops consume.
+func (r *fakeReadiness) readiness() *relayReadiness {
+	return &relayReadiness{pending: r.pending, wait: r.wait}
+}
+
+func (r *fakeReadiness) wait() error {
+	r.waits.Add(1)
+	r.entered <- struct{}{}
+	<-r.gate
+	return r.err
+}
+
+// withReadiness routes every relay source through ready for the test.
+func withReadiness(t *testing.T, ready *relayReadiness) {
+	t.Helper()
+	previous := relayReadinessFor
+	relayReadinessFor = func(any) *relayReadiness { return ready }
+	t.Cleanup(func() { relayReadinessFor = previous })
+}
+
+func awaitWait(t *testing.T, ready *fakeReadiness) {
+	t.Helper()
+	select {
+	case <-ready.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not park in wait")
+	}
+}
+
+func awaitDone(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("relay did not finish")
-	}
-	if dst.data.Len() != 64 {
-		t.Fatalf("delivered=%d want 64", dst.data.Len())
+		t.Fatalf("%s did not finish", what)
 	}
 }
 
-// TestRelayLegacyReadKeepsFullBuffer pins the other half of the contract: a
-// source without a pending-data signal keeps the full-size blocking read so
-// bulk traffic is never chunked down to the staging size.
-func TestRelayLegacyReadKeepsFullBuffer(t *testing.T) {
-	withSteadyGather(t, true)
-	// readSizeSrc has no ReadBuffered method and does not unwrap to TCP, so
-	// the relay has no pending-data signal for it.
-	src := &readSizeSrc{sizes: make(chan int, 8)}
-	dst := &fakeRelayDst{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _, _ = relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
-	}()
+// assertNoRead fails if the relay issued a read while it should be parked.
+func assertNoRead(t *testing.T, sizes chan int) {
+	t.Helper()
 	select {
-	case size := <-src.sizes:
-		if size != relayCopyBufferSize {
-			t.Fatalf("legacy read buffer=%d, want %d", size, relayCopyBufferSize)
+	case size := <-sizes:
+		t.Fatalf("relay read (buffer %d) instead of parking in wait", size)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// TestRelayReadinessEligibility pins which sources may park without a buffer:
+// only chains whose readable bytes are all visible to the pending probe.
+// Anything that decrypts or frames in userspace must keep the plain blocking
+// read, whatever capability interface it advertises.
+func TestRelayReadinessEligibility(t *testing.T) {
+	client, server := tcpPair(t)
+	tcp := client.(*net.TCPConn)
+	_ = server
+	hintedPipe, _ := net.Pipe()
+	defer func() { _ = hintedPipe.Close() }()
+	hinted := &hintedRelaySrc{mockProxiedConn: &mockProxiedConn{Conn: hintedPipe}}
+	cases := []struct {
+		name string
+		src  any
+		want bool
+	}{
+		{"tcp socket", tcp, true},
+		{"sniff prefix over tcp", &prefixedConn{Conn: tcp}, true},
+		{"conn sniffer over tcp", sniffing.NewConnSniffer(tcp, time.Second), true},
+		{"bufio over tcp", &bufioConn{Conn: tcp, reader: bufio.NewReader(nil)}, true},
+		{"nil tcp socket", (*net.TCPConn)(nil), false},
+		{"zero tcp socket", &net.TCPConn{}, false},
+		{"tls", &tls.Conn{}, false},
+		{"prefix over tls", &prefixedConn{Conn: &tls.Conn{}}, false},
+		{"read-bufferer capability alone", hinted, false},
+		{"prefix over read-bufferer", &prefixedConn{Conn: hinted}, false},
+		{"bufio over read-bufferer", &bufioConn{Conn: hinted, reader: bufio.NewReader(nil)}, false},
+	}
+	for _, tc := range cases {
+		if got := relayReadinessOf(tc.src) != nil; got != tc.want {
+			t.Errorf("%s: readiness=%v, want %v", tc.name, got, tc.want)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("relay did not issue its first read")
-	}
-	src.queue(rec(64, 'k'))
-	src.markEOF()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("relay did not finish")
 	}
 }
 
-// TestRelayCopyLoopParksOnStagedBuffer pins the same per-idle-connection
-// contract for the plain copy loop: it is the continuation used by sniffed
-// (prefixed) flows, so its parked read must also use the staging buffer.
-func TestRelayCopyLoopParksOnStagedBuffer(t *testing.T) {
-	src := &bufferedReadSizeSrc{readSizeSrc: readSizeSrc{sizes: make(chan int, 8)}}
+// hintedRelaySrc advertises the fork's userspace-buffer capability without
+// being backed by a TCP socket, like a proxied protocol conn.
+type hintedRelaySrc struct {
+	*mockProxiedConn
+}
+
+func (s *hintedRelaySrc) ReadBuffered() int { return 0 }
+
+func tcpPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	c, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
+	return c, s
+}
+
+// TestRelayCopyLoopParksInWaitWithoutBuffer pins the per-idle-connection
+// contract of the copy loop: with nothing readable it parks in wait and
+// issues no read, and once data arrives every read is full-size.
+func TestRelayCopyLoopParksInWaitWithoutBuffer(t *testing.T) {
+	src := &readSizeSrc{fakeRelaySrc: fakeRelaySrc{}, sizes: make(chan int, 8)}
+	ready := newFakeReadiness(&src.fakeRelaySrc)
+	withReadiness(t, ready.readiness())
 	dst := &fakeRelayDst{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_, _ = relayCopyLoop(context.Background(), dst, src, nil, nil)
 	}()
-	select {
-	case size := <-src.sizes:
-		if size != relayStagedBufferSize {
-			t.Fatalf("parked read buffer=%d, want %d", size, relayStagedBufferSize)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("copy loop did not issue its first read")
-	}
-	src.queue(rec(64, 'k'))
+	awaitWait(t, ready)
+	assertNoRead(t, src.sizes)
+	close(ready.gate)
+	src.queue(rec(16384, 'a'), rec(16384, 'b'))
 	src.markEOF()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("copy loop did not finish")
+	awaitDone(t, done, "copy loop")
+	if dst.data.Len() != 32768 {
+		t.Fatalf("delivered=%d want 32768", dst.data.Len())
 	}
-	if dst.data.Len() != 64 {
-		t.Fatalf("delivered=%d want 64", dst.data.Len())
+	reads := 0
+	for {
+		select {
+		case size := <-src.sizes:
+			reads++
+			if size != relayCopyBufferSize {
+				t.Fatalf("read buffer=%d, want %d", size, relayCopyBufferSize)
+			}
+			continue
+		default:
+		}
+		break
+	}
+	// Two reads carry the data, a third returns EOF: all full-size.
+	if reads != 3 {
+		t.Fatalf("reads=%d, want 3 full-size reads", reads)
 	}
 }
 
-// TestRelayCopyLoopLegacyParksOnFullBuffer pins the fallback: a source with no
-// pending-data signal keeps the full-size blocking read so bulk traffic is not
-// chunked down to the staging size.
-func TestRelayCopyLoopLegacyParksOnFullBuffer(t *testing.T) {
-	src := &readSizeSrc{sizes: make(chan int, 8)}
+// TestRelayCopyLoopPendingDataSkipsWait pins that already-arrived data is
+// read straight away: the readiness costs nothing on an active direction,
+// and only parks once nothing is readable any more.
+func TestRelayCopyLoopPendingDataSkipsWait(t *testing.T) {
+	src := &readSizeSrc{fakeRelaySrc: fakeRelaySrc{}, sizes: make(chan int, 8)}
+	src.queue(rec(100, 'k'))
+	src.markEOF()
+	ready := newFakeReadiness(&src.fakeRelaySrc)
+	withReadiness(t, ready.readiness())
 	dst := &fakeRelayDst{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_, _ = relayCopyLoop(context.Background(), dst, src, nil, nil)
 	}()
+	awaitWait(t, ready)
+	// The read that drained the data happened before the first wait.
+	if dst.data.Len() != 100 || ready.waits.Load() != 1 {
+		t.Fatalf("delivered=%d waits=%d, want 100 bytes read before the single wait", dst.data.Len(), ready.waits.Load())
+	}
+	close(ready.gate)
+	awaitDone(t, done, "copy loop")
+}
+
+// TestRelayCopyLoopWaitErrorEndsCopy pins that the socket error ending a
+// wait (close, deadline) ends the direction like a read error would.
+func TestRelayCopyLoopWaitErrorEndsCopy(t *testing.T) {
+	src := &readSizeSrc{fakeRelaySrc: fakeRelaySrc{}, sizes: make(chan int, 8)}
+	ready := newFakeReadiness(&src.fakeRelaySrc)
+	ready.err = errors.New("use of closed network connection")
+	close(ready.gate)
+	withReadiness(t, ready.readiness())
+	_, err := relayCopyLoop(context.Background(), &fakeRelayDst{}, src, nil, nil)
+	if err == nil || err.Error() != "use of closed network connection" {
+		t.Fatalf("err=%v, want the wait error", err)
+	}
+	if len(src.sizes) != 0 {
+		t.Fatalf("relay read %d time(s) after the wait failed", len(src.sizes))
+	}
+}
+
+// TestRelaySteadyGatherParksInWaitWithoutBuffer pins the same contract for
+// the steady gather engine: no read while parked, full-size reads and a
+// single flush once a burst has arrived.
+func TestRelaySteadyGatherParksInWaitWithoutBuffer(t *testing.T) {
+	withSteadyGather(t, true)
+	src := &readSizeSrc{fakeRelaySrc: fakeRelaySrc{}, sizes: make(chan int, 8)}
+	ready := newFakeReadiness(&src.fakeRelaySrc)
+	withReadiness(t, ready.readiness())
+	dst := &fakeRelayDst{}
+	var flushes atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = relaySteadyGatherCopy(context.Background(), dst, src, func(int64) { flushes.Add(1) }, nil)
+	}()
+	awaitWait(t, ready)
+	assertNoRead(t, src.sizes)
+	close(ready.gate)
+	src.queue(rec(16384, 'a'), rec(16384, 'b'), rec(16384, 'c'))
+	src.markEOF()
+	awaitDone(t, done, "gather engine")
+	if dst.data.Len() != 49152 {
+		t.Fatalf("delivered=%d want 49152", dst.data.Len())
+	}
+	reads := 0
+	for {
+		select {
+		case size := <-src.sizes:
+			reads++
+			if size != relayCopyBufferSize {
+				t.Fatalf("read buffer=%d, want %d", size, relayCopyBufferSize)
+			}
+			continue
+		default:
+		}
+		break
+	}
+	// Three reads carry the data, a fourth returns EOF: all full-size.
+	if reads != 4 || flushes.Load() != 1 {
+		t.Fatalf("reads=%d flushes=%d, want 4 full-size reads in 1 flush", reads, flushes.Load())
+	}
+}
+
+// TestRelayReadinessRealSocket drives the real readiness over a TCP pair:
+// it parks on an idle socket, delivers what the peer sends, and ends with
+// the socket error when the relay closes the connection underneath it.
+func TestRelayReadinessRealSocket(t *testing.T) {
+	client, server := tcpPair(t)
+	ready := relayReadinessOf(client)
+	if ready == nil {
+		t.Fatal("a TCP socket must have a readiness")
+	}
+	if ready.pending() {
+		t.Fatal("an idle socket must not report pending data")
+	}
+	dst := &fakeRelayDst{}
+	done := make(chan error, 1)
+	go func() {
+		_, err := relayCopyLoop(context.Background(), dst, client, nil, nil)
+		done <- err
+	}()
+	if _, err := server.Write(rec(40000, 'x')); err != nil {
+		t.Fatal(err)
+	}
+	_ = server.(*net.TCPConn).CloseWrite()
 	select {
-	case size := <-src.sizes:
-		if size != relayCopyBufferSize {
-			t.Fatalf("legacy read buffer=%d, want %d", size, relayCopyBufferSize)
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("copy: %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("copy loop did not issue its first read")
+		t.Fatal("copy did not finish after the peer half-closed")
 	}
-	src.queue(rec(64, 'k'))
-	src.markEOF()
+	if dst.data.Len() != 40000 {
+		t.Fatalf("delivered=%d want 40000", dst.data.Len())
+	}
+
+	// Park on a fresh socket, then close it underneath the relay: the wait
+	// must end with the socket error instead of hanging.
+	client, server = tcpPair(t)
+	_ = server
+	done = make(chan error, 1)
+	go func() {
+		_, err := relayCopyLoop(context.Background(), &fakeRelayDst{}, client, nil, nil)
+		done <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	_ = client.Close()
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil {
+			t.Fatal("closing the parked socket must surface as an error")
+		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("copy loop did not finish")
+		t.Fatal("the relay stayed parked after its socket was closed")
+	}
+}
+
+// TestRelayReadinessWaitDoesNotAllocate pins that parking on a readable
+// socket costs no allocation: the readiness is per direction and reused for
+// every burst of a long-lived connection.
+func TestRelayReadinessWaitDoesNotAllocate(t *testing.T) {
+	client, server := tcpPair(t)
+	ready := relayReadinessOf(client)
+	if ready == nil {
+		t.Fatal("a TCP socket must have a readiness")
+	}
+	if _, err := server.Write(rec(1, 'x')); err != nil {
+		t.Fatal(err)
+	}
+	// Loopback delivery is asynchronous; wait until the kernel sees it.
+	deadline := time.Now().Add(2 * time.Second)
+	for !ready.pending() {
+		if time.Now().After(deadline) {
+			t.Fatal("the byte never became pending")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = ready.wait() }); allocs != 0 {
+		t.Fatalf("wait allocates %.0f time(s) per call, want 0", allocs)
+	}
+}
+
+// TestPrefixedConnCopyRelayRemainderDeliversLeftoverPrefix pins that the
+// continuation drains a prefix the relay has not taken before it parks on
+// the socket: the readiness only watches the socket.
+func TestPrefixedConnCopyRelayRemainderDeliversLeftoverPrefix(t *testing.T) {
+	client, server := tcpPair(t)
+	src := &prefixedConn{Conn: client, prefix: rec(7, 'p')}
+	if _, err := server.Write(rec(5000, 's')); err != nil {
+		t.Fatal(err)
+	}
+	_ = server.(*net.TCPConn).CloseWrite()
+	dst := &fakeRelayDst{}
+	written, err := src.CopyRelayRemainder(context.Background(), dst, nil, nil)
+	if err != nil || written != 5007 {
+		t.Fatalf("written=%d err=%v", written, err)
+	}
+	want := append(rec(7, 'p'), rec(5000, 's')...)
+	if !bytes.Equal(dst.data.Bytes(), want) {
+		t.Fatalf("stream mismatch: head=%q", dst.data.Bytes()[:16])
+	}
+}
+
+// TestRelayCopyStreamEOFWithData delivers data and EOF in the same read,
+// which must surface as a clean end of stream after the data is written.
+func TestRelayCopyStreamEOFWithData(t *testing.T) {
+	src := &fakeRelaySrc{}
+	src.queue(rec(100, 's'))
+	src.markEOF()
+	dst := &fakeRelayDst{}
+	written, err := relayCopyStream(context.Background(), dst, src, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if written != 100 || dst.data.Len() != 100 {
+		t.Fatalf("written=%d delivered=%d want 100", written, dst.data.Len())
 	}
 }

@@ -117,6 +117,79 @@ func TestRelayGatherWriteDoesNotReadSrcBetweenTakeAndWrite(t *testing.T) {
 	}
 }
 
+// Both orientations must pass bytes and FIN while the surviving direction
+// continues to relay data after the first FIN has arrived.
+func TestRelayTCPHalfCloseDrainsOtherDirection(t *testing.T) {
+	for _, name := range []string{"left first", "right first"} {
+		t.Run(name, func(t *testing.T) {
+			left, leftRelay := tcpOffloadLoopbackConnPair(t)
+			right, rightRelay := tcpOffloadLoopbackConnPair(t)
+			first, second := left, right
+			if name == "right first" {
+				first, second = right, left
+			}
+			for _, peer := range []*net.TCPConn{first, second} {
+				if err := peer.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- RelayTCPContextWithRecords(ctx, leftRelay, rightRelay, nil, nil) }()
+
+			sendAndRead := func(sender, receiver *net.TCPConn, payload string) {
+				t.Helper()
+				if _, err := io.WriteString(sender, payload); err != nil {
+					t.Fatal(err)
+				}
+				if err := sender.CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				got, err := io.ReadAll(receiver)
+				if err != nil || string(got) != payload {
+					t.Fatalf("received %q, error %v, want %q then EOF", got, err, payload)
+				}
+			}
+			sendAndRead(first, second, "request payload")
+			sendAndRead(second, first, "response after FIN")
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not finish after both FINs")
+			}
+		})
+	}
+}
+
+func TestRelayGatherWriteSingleSegmentTCP(t *testing.T) {
+	peer, dst := tcpOffloadLoopbackConnPair(t)
+	if err := peer.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	orig := relayWritevFunc
+	relayWritevFunc = func(int, [][]byte) (int, error) {
+		return 0, errors.New("single segment went through writev")
+	}
+	t.Cleanup(func() { relayWritevFunc = orig })
+
+	const payload = "record payload"
+	n, err := relayGatherWriteTo(dst, [][]byte{[]byte(payload)})
+	if err != nil || n != len(payload) {
+		t.Fatalf("wrote %d bytes, error: %v", n, err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(peer, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != payload {
+		t.Fatalf("payload = %q, want %q", got, payload)
+	}
+}
+
 // TestRelayWritevAllAdvancesSegments pins relayWritevAll's iovec advancement
 // across partial writes, its EINTR retry, and the short-write guard, through
 // the relayWritevFunc seam.

@@ -172,6 +172,10 @@ func relayGatherWriteTCPConn(conn netproxy.Conn) (*net.TCPConn, bool) {
 
 func relayGatherWriteTo(dst netproxy.Conn, segs [][]byte) (written int, err error) {
 	if dstTCP, ok := unwrapRelayTransparentTCPConn(dst); ok {
+		if len(segs) == 1 && len(segs[0]) > 0 {
+			// TCPConn.Write already handles partial writes and poller waits.
+			return dstTCP.Write(segs[0])
+		}
 		rawConn, err := dstTCP.SyscallConn()
 		if err != nil {
 			return 0, err

@@ -220,6 +220,10 @@ func TestRelaySteadyGatherTCPBulkBatchesFlushes(t *testing.T) {
 	defer func() { _ = peer.conn.Close() }()
 
 	const total = 96 << 10
+	// The entire payload must fit in the receive window before the first read.
+	if err := src.(*net.TCPConn).SetReadBuffer(2 * total); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		chunk := rec(16<<10, 'b')
 		for sent := 0; sent < total; sent += len(chunk) {
@@ -293,6 +297,31 @@ func TestRelaySteadyGatherNeverArmsSourceDeadlines(t *testing.T) {
 	}
 	if src.deadlineCalls != 0 {
 		t.Fatalf("source deadline calls=%d, want 0", src.deadlineCalls)
+	}
+}
+
+type finalGatherSource struct {
+	fakeRelaySrc
+	reads int
+}
+
+func (*finalGatherSource) ReadBuffered() int { return 1 }
+
+func (s *finalGatherSource) Read(p []byte) (int, error) {
+	s.reads++
+	if s.reads > 1 {
+		return 0, errors.New("unexpected read after EOF")
+	}
+	return copy(p, "final record"), io.EOF
+}
+
+func TestRelaySteadyGatherStopsAfterDataWithEOF(t *testing.T) {
+	withSteadyGather(t, true)
+	src := &finalGatherSource{}
+	dst := &fakeRelayDst{}
+	n, err, ok := relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
+	if !ok || err != nil || n != int64(len("final record")) || dst.data.String() != "final record" || src.reads != 1 {
+		t.Fatalf("ok=%v err=%v bytes=%d payload=%q reads=%d", ok, err, n, dst.data.String(), src.reads)
 	}
 }
 

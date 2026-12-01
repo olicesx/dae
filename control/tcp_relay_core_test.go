@@ -207,6 +207,50 @@ func (m *repeatedNudgeMockConn) releaseRead() {
 	}
 }
 
+type panicRelayReadConn struct {
+	eofMockConn
+	peerReading <-chan struct{}
+}
+
+func (c *panicRelayReadConn) Read([]byte) (int, error) {
+	<-c.peerReading
+	panic("relay read panicked")
+}
+
+type waitingRelayReadConn struct {
+	*repeatedNudgeMockConn
+	reading chan struct{}
+}
+
+func (c *waitingRelayReadConn) Read(p []byte) (int, error) {
+	close(c.reading)
+	return c.repeatedNudgeMockConn.Read(p)
+}
+
+func TestRelayInlinePanicReleasesOtherDirection(t *testing.T) {
+	right := &waitingRelayReadConn{repeatedNudgeMockConn: newRepeatedNudgeMockConn(), reading: make(chan struct{})}
+	defer right.releaseRead()
+	left := &panicRelayReadConn{peerReading: right.reading}
+	core := newRelayCore(left, right, nil, nil)
+	core.idleCheckPeriod = time.Hour
+	caught := make(chan any, 1)
+	go func() {
+		defer func() { caught <- recover() }()
+		_ = core.run(context.Background())
+	}()
+	select {
+	case recovered := <-caught:
+		if recovered != "relay read panicked" {
+			t.Fatalf("recovered %v, want the inline read panic", recovered)
+		}
+		if !right.released.Load() {
+			t.Fatal("the reverse reader is still blocked")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not unwind after the panic")
+	}
+}
+
 func TestRelayIdleWatchdogKeepsNudgingUntilReadsReturn(t *testing.T) {
 	l := newRepeatedNudgeMockConn()
 	r := newRepeatedNudgeMockConn()

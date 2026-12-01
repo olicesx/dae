@@ -186,7 +186,7 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 			// no pending bytes (or the source has no signal at all) the batch
 			// ends and flushes without waiting.
 			innerErr := error(nil)
-			for total < relayGatherMaxBytes && len(segs) < relayGatherMaxSegments {
+			for er == nil && total < relayGatherMaxBytes && len(segs) < relayGatherMaxSegments {
 				if !pending() {
 					break
 				}

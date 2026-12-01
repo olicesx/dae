@@ -179,12 +179,17 @@ func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record
 			return written, cerr
 		}
 		buf := stage
-		if fullPtr != nil {
+		var nr int
+		var er error
+		var parkOnStage bool
+		if fullPtr == nil {
+			nr, er = src.Read(buf)
+		} else {
 			buf = *fullPtr
+			start := relayNow()
+			nr, er = src.Read(buf)
+			parkOnStage = relayNow().Sub(start) >= relayStageIdle
 		}
-		start := relayNow()
-		nr, er := src.Read(buf)
-		waited := relayNow().Sub(start)
 		if nr > 0 {
 			nw, werr := relayWriteOnce(dst, buf[:nr], record, onActive)
 			written += int64(nw)
@@ -203,7 +208,7 @@ func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record
 		}
 		switch {
 		case fullPtr != nil:
-			if waited >= relayStageIdle {
+			if parkOnStage {
 				release()
 			}
 		case nr == len(stage):

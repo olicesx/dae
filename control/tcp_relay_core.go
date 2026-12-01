@@ -78,15 +78,9 @@ type relayCore struct {
 }
 
 type relayDirection struct {
-	name   string
 	src    netproxy.Conn
 	dst    netproxy.Conn
 	record func(int64)
-}
-
-type relayResult struct {
-	dir string
-	err error
 }
 
 func newRelayCore(lConn, rConn netproxy.Conn, leftRecord func(int64), rightRecord func(int64)) *relayCore {
@@ -111,7 +105,7 @@ func (c *relayCore) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
 
-	results := make(chan relayResult, 2)
+	results := make(chan error, 2)
 	var relayDone atomic.Bool
 	var forceCloseOnce sync.Once
 
@@ -237,29 +231,34 @@ func (c *relayCore) run(ctx context.Context) error {
 			_ = dir.dst.SetReadDeadline(time.Now().Add(c.halfCloseTimeout))
 		}
 
-		results <- relayResult{
-			dir: dir.name,
-			err: err,
-		}
+		results <- err
 	}
 
+	// The caller owns one copy direction while the other direction and the
+	// watchdog run concurrently. Both results still arrive in completion order.
 	go runDirection(relayDirection{
-		name:   "l2r",
-		src:    c.left,
-		dst:    c.right,
-		record: c.rightRecord,
-	})
-	go runDirection(relayDirection{
-		name:   "r2l",
 		src:    c.right,
 		dst:    c.left,
 		record: c.leftRecord,
+	})
+	defer func() {
+		// If the inline copy panics, keep the watchdog running while it
+		// cancels the other direction before the caller can recover.
+		if !relayDone.Load() {
+			cancel()
+			<-results
+		}
+	}()
+	runDirection(relayDirection{
+		src:    c.left,
+		dst:    c.right,
+		record: c.rightRecord,
 	})
 
 	first := <-results
 	second := <-results
 	relayDone.Store(true)
-	return mergeRelayErrors(first.err, second.err)
+	return mergeRelayErrors(first, second)
 }
 
 // mergeRelayErrors combines errors from both relay directions.

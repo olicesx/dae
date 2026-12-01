@@ -31,7 +31,10 @@ mkdir -p "$dest"
 
 fetch() {
   local url="$1" out="$2" want="$3"
-  curl --fail --location --silent --show-error --retry 3 -o "$out" "$url"
+  # --retry alone only covers curl's notion of transient trouble (timeouts,
+  # HTTP 408/429/5xx); the release CDN also answers with odd statuses such as
+  # 618 on an otherwise healthy asset, so retry every error a few times.
+  curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --retry-all-errors -o "$out" "$url"
   printf '%s  %s\n' "$want" "$out" >"${out}.sha256"
   if ! sha256sum -c "${out}.sha256"; then
     echo "::error::sha256 mismatch for ${out}; expected ${want} from ${url} (the pinned geo data version no longer matches its digest)" >&2

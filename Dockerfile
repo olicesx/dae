@@ -3,7 +3,7 @@
 # digest is recorded here — do not invent one. Replace the tags below with
 # `<repo>@sha256:<digest>` once a registry lookup is available.
 FROM golang:1.27-bookworm AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends llvm-15 clang-15 make \
+RUN apt-get update && apt-get install -y --no-install-recommends llvm-15 clang-15 make patch python3 \
     && rm -rf /var/lib/apt/lists/*
 ENV CLANG=clang-15
 WORKDIR /build/

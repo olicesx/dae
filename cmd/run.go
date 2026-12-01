@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,8 +21,6 @@ import (
 	"time"
 
 	"gopkg.in/natefinch/lumberjack.v2"
-
-	_ "net/http/pprof"
 
 	"github.com/daeuniverse/dae/cmd/internal"
 	"github.com/daeuniverse/dae/common/consts"
@@ -438,12 +437,10 @@ func Run(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) (e
 		currCancel:        currCancel,
 		listener:          listener,
 	}
-	if conf.Global.PprofPort != 0 {
-		if pprofServer, err := startPprofServer(conf.Global.PprofPort); err != nil {
-			log.WithError(err).Warnln("Failed to start pprof server")
-		} else {
-			w.pprofServer = pprofServer
-		}
+	var pprofServer *http.Server
+	defer stopPprofServer(&pprofServer)
+	if err := refreshPprofServer(&pprofServer, conf.Global.PprofPort); err != nil {
+		log.WithError(err).Warnln("Failed to start pprof server")
 	}
 	sigs := make(chan os.Signal, 1)
 	// Keep internal wake-ups separate so queued OS signals cannot mask reload handoff notifications.
@@ -595,6 +592,20 @@ func Run(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) (e
 		_ = setRunSignalProgress(consts.ReloadError, fatalRunErr.Error())
 	}
 
+	finishReload := func() {
+		_ = sdnotify.Ready()
+		if reloadErr := reloadManager.reloadError(); reloadErr == nil {
+			if err := refreshPprofServer(&pprofServer, w.conf.Global.PprofPort); err != nil {
+				w.log.WithError(err).Warnln("[Reload] Failed to apply pprof port")
+			}
+			_ = setRunSignalProgress(consts.ReloadDone, "OK")
+		} else {
+			_ = setRunSignalProgress(consts.ReloadError, reloadErr.Error())
+		}
+		w.log.Infoln("[Reload] Finished")
+		reloadManager.finishReloadSuccess()
+	}
+
 	go w.run()
 
 loop:
@@ -675,14 +686,7 @@ loop:
 						reloadManager.finishReloadFailure()
 						continue
 					}
-					_ = sdnotify.Ready()
-					if reloadErr := reloadManager.reloadError(); reloadErr == nil {
-						_ = setRunSignalProgress(consts.ReloadDone, "OK")
-					} else {
-						_ = setRunSignalProgress(consts.ReloadError, reloadErr.Error())
-					}
-					w.log.Infoln("[Reload] Finished")
-					reloadManager.finishReloadSuccess()
+					finishReload()
 					continue
 				}
 				// Serve.
@@ -950,14 +954,7 @@ loop:
 						reloadManager.startControlPlaneRetirement(w.log, oldC, w.c, oldCancel, abortConnections, runtimeSupervisor, retiringGeneration)
 					}
 				}
-				_ = sdnotify.Ready()
-				if reloadErr := reloadManager.reloadError(); reloadErr == nil {
-					_ = setRunSignalProgress(consts.ReloadDone, "OK")
-				} else {
-					_ = setRunSignalProgress(consts.ReloadError, reloadErr.Error())
-				}
-				w.log.Infoln("[Reload] Finished")
-				reloadManager.finishReloadSuccess()
+				finishReload()
 				if dnsHandoffActive && w.log.IsLevelEnabled(logrus.DebugLevel) {
 					w.log.Debugln("[Reload] Shared DNS controller handoff remains available while old generation drains")
 				}
@@ -994,12 +991,6 @@ loop:
 	}
 	defer func() {
 		_ = sdnotify.Stopping()
-		if w.pprofServer != nil {
-			w.log.Infoln("Shutting down pprof server")
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = w.pprofServer.Shutdown(ctx)
-			cancel()
-		}
 		_ = os.Remove(PidFilePath)
 	}()
 

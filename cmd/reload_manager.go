@@ -8,7 +8,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"reflect"
 	"slices"
@@ -546,26 +545,6 @@ func (m *reloadManager) startControlPlaneRetirement(
 			log.Infoln("[Reload] Retired old control plane")
 		}
 	}(task)
-}
-
-// refreshPprofServer reconciles the pprof listener with the reloaded port. The
-// error is returned instead of dropped: a port that cannot be bound is worth a
-// line in the reload log, but it must not fail a reload whose datapath is
-// already healthy.
-func (m *reloadManager) refreshPprofServer(server **http.Server, port uint16) error {
-	if server == nil {
-		return nil
-	}
-	stopPprofServer(server)
-	if port == 0 {
-		return nil
-	}
-	srv, err := startPprofServer(port)
-	if err != nil {
-		return err
-	}
-	*server = srv
-	return nil
 }
 
 func dnsConfigEqual(oldConf *config.Config, newConf *config.Config) bool {

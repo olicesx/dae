@@ -43,27 +43,15 @@ func TestPprofServerStartsAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("startPprofServer: %v", err)
 	}
-	resp, err := http.Get(pprofURL(port))
-	if err != nil {
-		t.Fatalf("pprof not reachable right after start: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("pprof status = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-	_ = resp.Body.Close()
+	t.Cleanup(func() { stopPprofServer(&server) })
+	checkPprofResponse(t, port)
 
 	stopPprofServer(&server)
 	if server != nil {
 		t.Fatal("stopPprofServer left a non-nil server in the slot")
 	}
 
-	// The port must be free again, otherwise a reload to the same port would
-	// fail with a bind error the next time around.
-	reclaim, err := net.Listen("tcp", fmt.Sprintf("localhost:%d", port))
-	if err != nil {
-		t.Fatalf("port %d still bound after stopPprofServer: %v", port, err)
-	}
-	_ = reclaim.Close()
+	checkPprofPortReleased(t, port)
 }
 
 // TestPprofServerReportsBindFailure covers the defect that made a reloaded
@@ -87,36 +75,73 @@ func TestPprofServerReportsBindFailure(t *testing.T) {
 	}
 }
 
-// TestRefreshPprofServer covers the reload entry point: it starts a listener
-// for a non-zero port and shuts it down again when the port becomes zero.
 func TestRefreshPprofServer(t *testing.T) {
-	port := freeLoopbackPort(t)
-	m := &reloadManager{}
-	var slot *http.Server
+	var server *http.Server
+	t.Cleanup(func() { stopPprofServer(&server) })
+	first := freeLoopbackPort(t)
+	if err := refreshPprofServer(&server, first); err != nil {
+		t.Fatal(err)
+	}
+	checkPprofResponse(t, first)
 
-	if err := m.refreshPprofServer(&slot, port); err != nil {
-		t.Fatalf("refreshPprofServer(%d): %v", port, err)
+	original := server
+	if err := refreshPprofServer(&server, first); err != nil {
+		t.Fatal(err)
 	}
-	if slot == nil {
-		t.Fatal("refreshPprofServer did not record a server")
-	}
-	// Give Serve a moment to accept before probing.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if resp, err := http.Get(pprofURL(port)); err == nil {
-			_ = resp.Body.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("pprof did not become reachable after refresh")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if server != original {
+		t.Fatal("refresh with the same port replaced the listener")
 	}
 
-	if err := m.refreshPprofServer(&slot, 0); err != nil {
-		t.Fatalf("refreshPprofServer(0): %v", err)
+	holder, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if slot != nil {
-		t.Fatal("refreshPprofServer(0) did not clear the slot")
+	t.Cleanup(func() { _ = holder.Close() })
+	second := uint16(holder.Addr().(*net.TCPAddr).Port)
+	if err := refreshPprofServer(&server, second); err == nil {
+		t.Fatal("refresh succeeded on an occupied port")
 	}
+	if server != original {
+		t.Fatal("failed refresh replaced the original listener")
+	}
+	checkPprofResponse(t, first)
+
+	if err := holder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshPprofServer(&server, second); err != nil {
+		t.Fatal(err)
+	}
+	checkPprofResponse(t, second)
+	checkPprofPortReleased(t, first)
+
+	if err := refreshPprofServer(&server, 0); err != nil {
+		t.Fatal(err)
+	}
+	if server != nil {
+		t.Fatal("disabling pprof left a server in the slot")
+	}
+	checkPprofPortReleased(t, second)
+}
+
+func checkPprofResponse(t *testing.T, port uint16) {
+	t.Helper()
+	client := http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(pprofURL(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pprof status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+}
+
+func checkPprofPortReleased(t *testing.T, port uint16) {
+	t.Helper()
+	listener, err := net.Listen("tcp", pprofAddress(port))
+	if err != nil {
+		t.Fatalf("port %d still bound: %v", port, err)
+	}
+	_ = listener.Close()
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	_ "net/http/pprof"
 	"strconv"
 	"time"
 )
@@ -25,16 +26,39 @@ import (
 // only ever observes a shutdown or an accept failure; capturing the concrete
 // *http.Server keeps a later refresh from swapping the pointer under it.
 func startPprofServer(port uint16) (*http.Server, error) {
-	addr := "localhost:" + strconv.Itoa(int(port))
+	addr := pprofAddress(port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen pprof on %s: %w", addr, err)
 	}
-	server := &http.Server{}
+	server := &http.Server{Addr: addr}
 	go func() {
 		_ = server.Serve(listener)
 	}()
 	return server, nil
+}
+
+// refreshPprofServer applies the committed port to the process-owned listener.
+// Keep serving on the old port if binding the replacement fails.
+func refreshPprofServer(server **http.Server, port uint16) error {
+	if port == 0 {
+		stopPprofServer(server)
+		return nil
+	}
+	if *server != nil && (*server).Addr == pprofAddress(port) {
+		return nil
+	}
+	replacement, err := startPprofServer(port)
+	if err != nil {
+		return err
+	}
+	stopPprofServer(server)
+	*server = replacement
+	return nil
+}
+
+func pprofAddress(port uint16) string {
+	return "localhost:" + strconv.Itoa(int(port))
 }
 
 // stopPprofServer shuts the server down, if any, and clears the slot so a

@@ -51,8 +51,15 @@ func (s *fakeRelaySrc) Read(b []byte) (int, error) {
 	for {
 		s.mu.Lock()
 		if len(s.reads) > 0 {
+			// Stream semantics: a read copies at most len(b) bytes and keeps
+			// the rest queued, so a source whose records are larger than the
+			// caller's buffer (the staged relay buffer) loses nothing.
 			n := copy(b, s.reads[0])
-			s.reads = s.reads[1:]
+			if n < len(s.reads[0]) {
+				s.reads[0] = s.reads[0][n:]
+			} else {
+				s.reads = s.reads[1:]
+			}
 			s.mu.Unlock()
 			return n, nil
 		}
@@ -360,5 +367,152 @@ func TestRelaySteadyGatherBatchesThroughBufferedSignal(t *testing.T) {
 	}
 	if flushes != 1 {
 		t.Fatalf("flushes=%d want 1 (userspace signal drives one batch)", flushes)
+	}
+}
+
+// readSizeSrc records the buffer length handed to every Read so a test can
+// pin which buffer a parked relay direction blocks on.
+type readSizeSrc struct {
+	fakeRelaySrc
+	sizes chan int
+}
+
+func (s *readSizeSrc) Read(b []byte) (int, error) {
+	select {
+	case s.sizes <- len(b):
+	default:
+	}
+	return s.fakeRelaySrc.Read(b)
+}
+
+// bufferedReadSizeSrc adds the userspace-pending capability to readSizeSrc,
+// which is the shape of a wrapped transport that can report buffered data.
+type bufferedReadSizeSrc struct {
+	readSizeSrc
+	hint int
+}
+
+func (s *bufferedReadSizeSrc) ReadBuffered() int { return s.hint }
+
+// TestRelayStagedReadBoundsParkedBuffer pins the per-idle-connection cost of a
+// relay direction: a source that can report pending data is read into the
+// staging buffer while parked, so an idle proxied connection pins 4 KiB per
+// direction instead of the 32 KiB copy buffer.
+func TestRelayStagedReadBoundsParkedBuffer(t *testing.T) {
+	withSteadyGather(t, true)
+	src := &bufferedReadSizeSrc{readSizeSrc: readSizeSrc{sizes: make(chan int, 8)}}
+	dst := &fakeRelayDst{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
+	}()
+	select {
+	case size := <-src.sizes:
+		if size != relayStagedBufferSize {
+			t.Fatalf("parked read buffer=%d, want %d", size, relayStagedBufferSize)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not issue its first read")
+	}
+	src.queue(rec(64, 'k'))
+	src.markEOF()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not finish")
+	}
+	if dst.data.Len() != 64 {
+		t.Fatalf("delivered=%d want 64", dst.data.Len())
+	}
+}
+
+// TestRelayLegacyReadKeepsFullBuffer pins the other half of the contract: a
+// source without a pending-data signal keeps the full-size blocking read so
+// bulk traffic is never chunked down to the staging size.
+func TestRelayLegacyReadKeepsFullBuffer(t *testing.T) {
+	withSteadyGather(t, true)
+	// readSizeSrc has no ReadBuffered method and does not unwrap to TCP, so
+	// the relay has no pending-data signal for it.
+	src := &readSizeSrc{sizes: make(chan int, 8)}
+	dst := &fakeRelayDst{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
+	}()
+	select {
+	case size := <-src.sizes:
+		if size != relayCopyBufferSize {
+			t.Fatalf("legacy read buffer=%d, want %d", size, relayCopyBufferSize)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not issue its first read")
+	}
+	src.queue(rec(64, 'k'))
+	src.markEOF()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay did not finish")
+	}
+}
+
+// TestRelayCopyLoopParksOnStagedBuffer pins the same per-idle-connection
+// contract for the plain copy loop: it is the continuation used by sniffed
+// (prefixed) flows, so its parked read must also use the staging buffer.
+func TestRelayCopyLoopParksOnStagedBuffer(t *testing.T) {
+	src := &bufferedReadSizeSrc{readSizeSrc: readSizeSrc{sizes: make(chan int, 8)}}
+	dst := &fakeRelayDst{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = relayCopyLoop(context.Background(), dst, src, nil, nil)
+	}()
+	select {
+	case size := <-src.sizes:
+		if size != relayStagedBufferSize {
+			t.Fatalf("parked read buffer=%d, want %d", size, relayStagedBufferSize)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("copy loop did not issue its first read")
+	}
+	src.queue(rec(64, 'k'))
+	src.markEOF()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("copy loop did not finish")
+	}
+	if dst.data.Len() != 64 {
+		t.Fatalf("delivered=%d want 64", dst.data.Len())
+	}
+}
+
+// TestRelayCopyLoopLegacyParksOnFullBuffer pins the fallback: a source with no
+// pending-data signal keeps the full-size blocking read so bulk traffic is not
+// chunked down to the staging size.
+func TestRelayCopyLoopLegacyParksOnFullBuffer(t *testing.T) {
+	src := &readSizeSrc{sizes: make(chan int, 8)}
+	dst := &fakeRelayDst{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = relayCopyLoop(context.Background(), dst, src, nil, nil)
+	}()
+	select {
+	case size := <-src.sizes:
+		if size != relayCopyBufferSize {
+			t.Fatalf("legacy read buffer=%d, want %d", size, relayCopyBufferSize)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("copy loop did not issue its first read")
+	}
+	src.queue(rec(64, 'k'))
+	src.markEOF()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("copy loop did not finish")
 	}
 }

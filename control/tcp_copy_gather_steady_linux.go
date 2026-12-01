@@ -10,10 +10,8 @@ package control
 import (
 	"context"
 	"io"
-	"os"
 
 	"github.com/daeuniverse/outbound/netproxy"
-	"github.com/sirupsen/logrus"
 )
 
 // Steady-state write gathering for wrapped (non-splice) relay legs.
@@ -58,24 +56,6 @@ const (
 // enabled. Invalid values fall back to the default (enabled).
 var relayWriteGatherEnabled = envOverrideBool("DAE_TCP_RELAY_WRITE_GATHER", true)
 
-// envOverrideBool applies an optional process-level boolean override for
-// experimental toggles that are not exposed through the config grammar.
-func envOverrideBool(name string, def bool) bool {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return def
-	}
-	switch raw {
-	case "1", "true", "TRUE", "True":
-		return true
-	case "0", "false", "FALSE", "False":
-		return false
-	default:
-		logrus.StandardLogger().Warnf("invalid %s=%q, using default %v", name, raw, def)
-		return def
-	}
-}
-
 // relayGatherSourceHasMoreBuffered reports whether the source already holds
 // immediately-readable bytes in a userspace buffer or in the kernel socket.
 // Both checks are purely observational: no deadlines are armed and no stream
@@ -98,6 +78,25 @@ func relayGatherSourceHasMoreBuffered(src netproxy.Conn) bool {
 	return err == nil && pending
 }
 
+// relayCopyHasMoreBuffered is the platform-neutral name the copy loops use for
+// the pending-data probe; only Linux can observe the kernel socket.
+func relayCopyHasMoreBuffered(src netproxy.Conn) bool {
+	return relayGatherSourceHasMoreBuffered(src)
+}
+
+// relaySourceReportsPending reports whether src can answer "will the next
+// Read return without blocking?". Staged reads are gated on this capability:
+// for a source without a pending-data signal a staged read would also read
+// bulk traffic in staging-size chunks, paying extra copies and write syscalls
+// with no memory to gain, so such sources keep the full-size blocking read.
+func relaySourceReportsPending(src netproxy.Conn) bool {
+	if _, ok := src.(netproxy.ReadBufferer); ok {
+		return true
+	}
+	_, ok := relayGatherWriteTCPConn(src)
+	return ok
+}
+
 // relaySteadyGatherCopy relays src to dst, batching consecutive reads into
 // single vectored writes. ok is false when the feature is disabled; callers
 // then fall back to relayCopyLoop.
@@ -110,14 +109,17 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 
 	// gatherSeg pairs the full-length pooled buffer (pool entries must keep
 	// their original capacity/length) with the truncated view handed to the
-	// write path.
+	// write path. Only full-size copy buffers live here; data read into the
+	// staging buffer travels in prefix, and both are flushed together so a
+	// batch is still one write.
 	type gatherSeg struct {
 		bufPtr *[]byte
 		view   []byte
 	}
 	segs := make([]gatherSeg, 0, relayGatherMaxSegments)
-	views := make([][]byte, 0, relayGatherMaxSegments)
+	views := make([][]byte, 0, relayGatherMaxSegments+1)
 	total := 0
+	var prefix []byte
 	// Pool discipline: every checked-out buffer is tracked in segs and
 	// returned exactly once on every return path (flush resets segs after
 	// returning its buffers; the defer covers early returns).
@@ -130,10 +132,14 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 	defer releaseSegs()
 
 	flush := func() error {
-		if len(segs) == 0 {
+		if len(segs) == 0 && len(prefix) == 0 {
 			return nil
 		}
 		views = views[:0]
+		if len(prefix) > 0 {
+			views = append(views, prefix)
+			prefix = nil
+		}
 		for i := range segs {
 			views = append(views, segs[i].view)
 		}
@@ -147,16 +153,42 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 		return werr
 	}
 
+	// Staged reads: block on the small buffer, then borrow full-size buffers
+	// only for the already-arrived tail of the same burst. Only sources that
+	// can report pending data take this path, because they are the ones where
+	// the next read is known not to block (see relaySourceReportsPending).
+	staged := relayStagedBufferEnabled && relaySourceReportsPending(src)
+	var stagedBuf *[]byte
+	if staged {
+		stagedBuf = relayStagedBufferPool.Get().(*[]byte)
+		defer relayStagedBufferPool.Put(stagedBuf)
+	}
+
 	for {
 		// Check context cancellation. relayCore.run ensures ctx is never nil.
 		if cerr := ctx.Err(); cerr != nil {
 			return written, cerr, true
 		}
 
-		bufPtr := relayCopyBufferPool.Get().(*[]byte)
-		nr, er := src.Read(*bufPtr)
+		var nr int
+		var er error
+		if staged {
+			// Blocking read, so it must use the staging buffer: an idle
+			// direction parks here for the life of the connection.
+			nr, er = src.Read(*stagedBuf)
+			if nr > 0 {
+				prefix = (*stagedBuf)[:nr]
+			}
+		} else {
+			bufPtr := relayCopyBufferPool.Get().(*[]byte)
+			nr, er = src.Read(*bufPtr)
+			if nr > 0 {
+				segs = append(segs, gatherSeg{bufPtr: bufPtr, view: (*bufPtr)[:nr]})
+			} else {
+				relayCopyBufferPool.Put(bufPtr)
+			}
+		}
 		if nr > 0 {
-			segs = append(segs, gatherSeg{bufPtr: bufPtr, view: (*bufPtr)[:nr]})
 			total += nr
 			// Refresh activity per read, not per flush: a slow producer can
 			// hold a batch open longer than the relay idle bound, and the
@@ -202,8 +234,6 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 				}
 				return written, innerErr, true
 			}
-		} else {
-			relayCopyBufferPool.Put(bufPtr)
 		}
 		if er != nil {
 			if er == io.EOF {

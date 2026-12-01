@@ -82,7 +82,18 @@ func tryRelayGatherWrite(ctx context.Context, dst netproxy.Conn, src netproxy.Co
 	}
 	bufPtr := relayCopyBufferPool.Get().(*[]byte)
 	buf := *bufPtr
-	defer relayCopyBufferPool.Put(bufPtr)
+	// The coalescing buffer must not outlive the prefix flush: the streaming
+	// continuation parks for the conn's life and owns its own staging buffer,
+	// so keeping this 32 KiB checked out would pin it per idle connection.
+	released := false
+	releaseBuf := func() {
+		if released {
+			return
+		}
+		released = true
+		relayCopyBufferPool.Put(bufPtr)
+	}
+	defer releaseBuf()
 
 	prefixLen := 0
 	for _, seg := range segments {
@@ -148,11 +159,16 @@ func tryRelayGatherWrite(ctx context.Context, dst netproxy.Conn, src netproxy.Co
 		if cerr := ctx.Err(); cerr != nil {
 			return written, cerr, true
 		}
+		// The continuation still needs buf; the deferred release covers it.
 		n, err := continuationSource.CopyRelayRemainder(ctx, dst, buf, record, onActive)
 		return written + n, err, true
 	}
 
-	n, err := relayCopyLoop(ctx, dst, src, buf, record, onActive)
+	// Hand the coalescing buffer back before parking in the streaming loop,
+	// which owns its own staging buffer: keeping it checked out would pin
+	// 32 KiB per idle connection.
+	releaseBuf()
+	n, err := relayCopyLoop(ctx, dst, src, record, onActive)
 	return written + n, err, true
 }
 

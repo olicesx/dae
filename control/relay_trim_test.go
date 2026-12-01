@@ -40,16 +40,15 @@ func (f *fakeFree) await(t *testing.T, want int32) {
 	}
 }
 
+// quiet fails if a trim lands within d. The trim runs on its own goroutine,
+// so a done signal may still be in flight from an earlier, awaited trim;
+// only the count matters.
 func (f *fakeFree) quiet(t *testing.T, d time.Duration) {
 	t.Helper()
 	before := f.calls.Load()
-	select {
-	case <-f.done:
-		t.Fatalf("unexpected trim (calls=%d)", f.calls.Load()+1)
-	case <-time.After(d):
-	}
-	if f.calls.Load() != before {
-		t.Fatalf("unexpected trim (calls=%d)", f.calls.Load())
+	time.Sleep(d)
+	if after := f.calls.Load(); after != before {
+		t.Fatalf("unexpected trim (calls=%d, want %d)", after, before)
 	}
 }
 

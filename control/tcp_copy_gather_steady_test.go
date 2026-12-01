@@ -861,3 +861,282 @@ func TestRelayCopyStreamEOFWithData(t *testing.T) {
 		t.Fatalf("written=%d delivered=%d want 100", written, dst.data.Len())
 	}
 }
+
+// partialRecordConn forwards only the first split bytes of the next TLS
+// record and holds the rest until release, so the record stays incomplete on
+// the wire while some of its ciphertext is already readable.
+type partialRecordConn struct {
+	net.Conn
+	mu    sync.Mutex
+	split int
+	tail  []byte
+	// recordLen is the wire size of the last whole record, for the peer's
+	// read cap below.
+	recordLen int
+}
+
+func (c *partialRecordConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	split := c.split
+	c.split = 0
+	c.mu.Unlock()
+	if split <= 0 || split >= len(p) {
+		c.mu.Lock()
+		c.recordLen = len(p)
+		c.mu.Unlock()
+		return c.Conn.Write(p)
+	}
+	c.mu.Lock()
+	c.tail = bytes.Clone(p[split:])
+	c.mu.Unlock()
+	if _, err := c.Conn.Write(p[:split]); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// recordSize reports the wire size of the last whole record.
+func (c *partialRecordConn) recordSize() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recordLen
+}
+
+// recordSizedReader caps every underlying read at one TLS record, so bytes
+// of the next record that land in a later segment stay in the kernel socket
+// until a further Read asks for them.
+type recordSizedReader struct {
+	net.Conn
+	max int
+}
+
+func (r *recordSizedReader) Read(b []byte) (int, error) {
+	return r.Conn.Read(b[:min(len(b), r.max)])
+}
+
+func (c *partialRecordConn) release() {
+	c.mu.Lock()
+	tail := c.tail
+	c.tail = nil
+	c.mu.Unlock()
+	if len(tail) > 0 {
+		_, _ = c.Conn.Write(tail)
+	}
+}
+
+// underlyingTLSConn exposes the socket under a tls.Conn the way the fork's
+// transports do, so the relay's observational unwrap reaches it.
+type underlyingTLSConn struct {
+	*tls.Conn
+	tcp *net.TCPConn
+}
+
+func (c *underlyingTLSConn) UnderlyingConn() net.Conn { return c.tcp }
+
+// notifyRelayDst hands each written payload to the test as it arrives.
+type notifyRelayDst struct {
+	fakeRelayDst
+	writes chan []byte
+}
+
+func (d *notifyRelayDst) Write(b []byte) (int, error) {
+	n, err := d.fakeRelayDst.Write(b)
+	if err == nil {
+		d.writes <- bytes.Clone(b)
+	}
+	return n, err
+}
+
+// waitPendingBytes blocks until conn reports at least n readable bytes.
+func waitPendingBytes(t *testing.T, conn *net.TCPConn, n int) {
+	t.Helper()
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pending, ioctlErr := 0, error(nil)
+		if err := raw.Control(func(fd uintptr) {
+			pending, ioctlErr = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if ioctlErr != nil {
+			t.Fatal(ioctlErr)
+		}
+		if pending >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("socket holds %d bytes, want at least %d", pending, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestRelaySteadyGatherFlushesRecordBeforePartialNext pins the liveness rule
+// for wrapped sources: ciphertext pending on the socket is not a plaintext
+// guarantee. A complete TLS record must be flushed while the next record is
+// still incomplete on the wire; a Read issued on the partial record would
+// hold the finished one until the peer sent more.
+func TestRelaySteadyGatherFlushesRecordBeforePartialNext(t *testing.T) {
+	withSteadyGather(t, true)
+	clientTCP, serverTCP := tcpOffloadLoopbackConnPair(t)
+	if err := clientTCP.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	wire := &partialRecordConn{Conn: serverTCP}
+	server := tls.Server(wire, tlsTestConfig(t))
+	recordReader := &recordSizedReader{Conn: clientTCP, max: 1 << 16}
+	client := tls.Client(recordReader, &tls.Config{InsecureSkipVerify: true})
+	handshake := make(chan error, 1)
+	go func() { handshake <- client.Handshake() }()
+	if err := server.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-handshake; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	recordReader.max = wire.recordSize()
+	wire.split = 1
+	if _, err := server.Write([]byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	waitPendingBytes(t, clientTCP, 1)
+
+	src := &underlyingTLSConn{Conn: client, tcp: clientTCP}
+	dst := &notifyRelayDst{writes: make(chan []byte, 4)}
+	done := make(chan error, 1)
+	go func() {
+		_, err, ok := relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
+		if !ok {
+			err = errors.New("steady gather did not run")
+		}
+		done <- err
+	}()
+	select {
+	case got := <-dst.writes:
+		if string(got) != "first" {
+			t.Fatalf("first flush = %q, want only the complete record", got)
+		}
+	case err := <-done:
+		t.Fatalf("copy ended before the complete record was flushed: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("complete record held while the next one stayed partial on the wire")
+	}
+	select {
+	case got := <-dst.writes:
+		t.Fatalf("wrote %q from a partial record", got)
+	case err := <-done:
+		t.Fatalf("copy ended with a partial record outstanding: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	wire.release()
+	if err := server.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	close(dst.writes)
+	var rest string
+	for got := range dst.writes {
+		rest += string(got)
+	}
+	if rest != "second" {
+		t.Fatalf("wrote %q after the release, want %q", rest, "second")
+	}
+}
+
+// netBufferedSrc is a hinted source that is also a net.Conn, so it can sit
+// below dae's wrappers.
+type netBufferedSrc struct{ *bufferedFakeSrc }
+
+func (s *netBufferedSrc) LocalAddr() net.Addr  { return nil }
+func (s *netBufferedSrc) RemoteAddr() net.Addr { return nil }
+
+// delegatingSrc wraps a conn and only forwards UnderlyingConn, like a
+// framing layer that does not vouch for its own plaintext.
+type delegatingSrc struct{ net.Conn }
+
+func (s *delegatingSrc) UnderlyingConn() net.Conn { return s.Conn }
+
+// TestRelaySourceHasBufferedPlaintextAsksOutermostOnly pins that the batch
+// signal of a wrapped source is its own, not a count reached by walking down
+// through framing layers.
+func TestRelaySourceHasBufferedPlaintextAsksOutermostOnly(t *testing.T) {
+	inner := &netBufferedSrc{&bufferedFakeSrc{hint: 4096}}
+	framed := &delegatingSrc{Conn: inner}
+	if netproxy.ReadBuffered(framed) == 0 {
+		t.Fatal("fixture: the generic walk should see the inner layer's count")
+	}
+	if relaySourceHasBufferedPlaintext(framed) {
+		t.Fatal("trusted a count reported below a framing layer")
+	}
+	if !relaySourceHasBufferedPlaintext(inner) {
+		t.Fatal("ignored the outermost source's own plaintext")
+	}
+	if !relaySourceHasBufferedPlaintext(&prefixedConn{Conn: inner}) {
+		t.Fatal("dae's own pass-through wrapper hid the source's plaintext")
+	}
+	inner.hint = 0
+	if relaySourceHasBufferedPlaintext(inner) {
+		t.Fatal("counted an empty source as pending")
+	}
+}
+
+// TestRelaySteadyGatherWrappedSourceParksOnStage pins the buffer policy of a
+// wrapped source, whose outer read is the one that parks in Read: the stage
+// while the peer is quiet, then the full-size blocking buffer for the rest
+// of the burst, with one flush per read as before.
+func TestRelaySteadyGatherWrappedSourceParksOnStage(t *testing.T) {
+	withSteadyGather(t, true)
+	src := &readSizeSrc{sizes: make(chan int, 16)}
+	dst := &fakeRelayDst{}
+	done := make(chan error, 1)
+	go func() {
+		_, err, ok := relaySteadyGatherCopy(context.Background(), dst, src, nil, nil)
+		if !ok {
+			err = errors.New("steady gather did not run")
+		}
+		done <- err
+	}()
+	select {
+	case size := <-src.sizes:
+		if size != relayStageBufferSize {
+			t.Fatalf("parked read buffer = %d, want the %d-byte stage", size, relayStageBufferSize)
+		}
+	case err := <-done:
+		t.Fatalf("copy ended while idle: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no parked read")
+	}
+	src.queue(rec(relayStageBufferSize, 'a'), rec(relayBlockingBufferSize, 'b'), rec(100, 'c'))
+	src.markEOF()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := relayStageBufferSize + relayBlockingBufferSize + 100
+	if dst.data.Len() != want || len(dst.writes) != 3 {
+		t.Fatalf("written=%d in %d writes, want %d in 3", dst.data.Len(), len(dst.writes), want)
+	}
+	for i := range 3 {
+		select {
+		case size := <-src.sizes:
+			if size != relayBlockingBufferSize {
+				t.Fatalf("read %d buffer = %d, want %d", i+2, size, relayBlockingBufferSize)
+			}
+		default:
+			t.Fatalf("read %d missing", i+2)
+		}
+	}
+	select {
+	case size := <-src.sizes:
+		t.Fatalf("extra read of %d bytes", size)
+	default:
+	}
+}

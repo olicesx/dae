@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/daeuniverse/dae/component/sniffing"
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/sirupsen/logrus"
 )
@@ -21,27 +22,38 @@ import (
 // Wrapped transports (trojan/VMess over TLS) deliver one decrypted TLS
 // record per Read (crypto/tls returns a single record), so the plain copy
 // loop issues one Write per ~16 KiB record: measured ~80 write syscalls
-// per MB on a trojan leg. This engine accumulates consecutive records and
+// per MB on a trojan leg. This engine accumulates consecutive reads and
 // flushes them with a single writev (relayGatherWriteTo) when either the
-// batch bounds are hit or the source socket holds no more unread bytes.
-// Only data that has already arrived is batched, so an interactive flow
-// whose records arrive one at a time still flushes per record and no
+// batch bounds are hit or the source stops reporting data that is already
+// at hand. Only data that has already arrived is batched, so an interactive
+// flow whose records arrive one at a time still flushes per record and no
 // latency is added by construction.
 //
-// Availability is probed by observing kernel socket state (TIOCINQ pending
-// bytes on the unwrapped TCP socket). The probe MUST NOT touch deadlines
-// or issue speculative reads on wrapped streams: crypto/tls permanently
-// poisons a connection whose record read fails with a non-temporary error,
-// and an expired-deadline read landing mid-record does exactly that. A
-// pending-data check observes the socket without influencing the stream.
-// Sources that do not unwrap to a TCP socket (e.g. QUIC-backed streams
-// such as hy2/tuic) report no pending data and batching degrades to one
-// record per flush with no correctness impact.
+// A further read within a batch needs a plaintext guarantee, never a guess
+// about ciphertext:
 //
-// A gather read may block if the pending bytes are fewer than a complete
-// record; the batch (bounded by relayGatherMaxSegments) is held until the
-// record completes, which only delays the flush of already-decrypted
-// records by the record completion time.
+//   - A source with a readiness (see relayReadinessFor) reports its own
+//     pending state, and a bare socket returns whatever it reports.
+//   - A wrapped source counts only when its outermost conn implements
+//     netproxy.ReadBufferer and vouches for the plaintext it holds
+//     (relaySourceHasBufferedPlaintext). Bytes pending on the TCP socket
+//     under a wrapper are deliberately ignored: they may be an incomplete
+//     record, or a record that yields no plaintext at all (NewSessionTicket,
+//     KeyUpdate). A Read issued on either consumes the record and then
+//     waits for the next one while the batch already holds data the peer
+//     may be waiting for. A wrapper that under-reports only loses batching.
+//
+// Socket state is probed only where it is a plaintext guarantee (the
+// readiness of a bare TCP source) or sizes a Read that is issued anyway.
+// The probe MUST NOT touch deadlines or issue speculative reads on wrapped
+// streams: crypto/tls permanently poisons a connection whose record read
+// fails with a non-temporary error, and an expired-deadline read landing
+// mid-record does exactly that.
+//
+// A source without a readiness parks in Read, so its outer read takes the
+// buffer policy of relayBurstReader: the stage while the peer is quiet, a
+// 16 KiB buffer for the rest of a burst. Reads inside a batch use pooled
+// full-size buffers that the flush returns.
 //
 // Enabled by default; set DAE_TCP_RELAY_WRITE_GATHER=0 to disable.
 
@@ -76,26 +88,28 @@ func envOverrideBool(name string, def bool) bool {
 	}
 }
 
-// relayGatherSourceHasMoreBuffered reports whether the source already holds
-// immediately-readable bytes in a userspace buffer or in the kernel socket.
-// Both checks are purely observational: no deadlines are armed and no stream
-// state is modified, so a probe can never poison a TLS record read.
-//
-// The userspace check dominates for wrapped transports: bulk traffic piles up
-// in the transport chain's own buffers (the fork's bufio layer above TLS for
-// trojan/vmess/vless, the QUIC receive queue for hy2/tuic/juicity), while
-// the kernel socket is often already drained. The kernel check covers chains
-// that buffer nothing in userspace.
-func relayGatherSourceHasMoreBuffered(src netproxy.Conn) bool {
-	if netproxy.ReadBuffered(src) > 0 {
-		return true
+// relaySourceHasBufferedPlaintext reports whether a wrapped source vouches
+// for plaintext it can return without waiting: its outermost conn, behind
+// dae's own pass-through wrappers, implements netproxy.ReadBufferer. The
+// generic netproxy.ReadBuffered walk is deliberately not used: below a
+// framing layer the count describes that layer's stream position, a partial
+// frame or ciphertext, not what the wrapped Read returns.
+func relaySourceHasBufferedPlaintext(src netproxy.Conn) bool {
+	for range relayConnChainMaxDepth {
+		switch s := src.(type) {
+		case nil:
+			return false
+		case *prefixedConn:
+			src = s.Conn
+		case *sniffing.ConnSniffer:
+			src = s.Conn
+		case netproxy.ReadBufferer:
+			return s.ReadBuffered() > 0
+		default:
+			return false
+		}
 	}
-	srcTCP, ok := relayGatherWriteTCPConn(src)
-	if !ok {
-		return false
-	}
-	pending, err := tcpConnHasPendingReadData(srcTCP)
-	return err == nil && pending
+	return false
 }
 
 // relaySteadyGatherCopy relays src to dst, batching consecutive reads into
@@ -124,7 +138,9 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 		clear(views)
 		views = views[:0]
 		for i := range segs {
-			relayCopyBufferPool.Put(segs[i].bufPtr)
+			if segs[i].bufPtr != nil {
+				relayCopyBufferPool.Put(segs[i].bufPtr)
+			}
 		}
 		clear(segs)
 		segs = segs[:0]
@@ -148,12 +164,21 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 		return werr
 	}
 
-	// With a readiness the loop parks without a buffer between bursts (see
-	// relayReadiness); without one it keeps the plain blocking read. The
-	// batch probe is then the readiness's own, so bytes buffered in a dae
-	// wrapper count as pending too.
+	// A source with a readiness parks in wait and reads full-size buffers,
+	// and bytes buffered in a dae wrapper count as pending through it. One
+	// without parks in Read, so its outer read goes through the staged
+	// relayBurstReader: the stage while the peer is quiet, a 16 KiB buffer
+	// for the rest of a burst.
 	ready := relayReadinessFor(src)
-	pending := func() bool { return relayGatherSourceHasMoreBuffered(src) }
+	var burst *relayBurstReader
+	if ready == nil {
+		burst = newRelayBurstReader(src)
+		defer burst.release()
+	}
+	// Further reads within a batch need a plaintext guarantee (see the file
+	// comment): the readiness of a bare source, or the outermost wrapped
+	// source's own count.
+	pending := func() bool { return relaySourceHasBufferedPlaintext(src) }
 	if ready != nil {
 		pending = ready.pending
 	}
@@ -172,19 +197,30 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 			}
 		}
 
-		bufPtr := relayCopyBufferPool.Get().(*[]byte)
-		nr, er := src.Read(*bufPtr)
+		// bufPtr stays nil when the view aliases the burst reader's buffer,
+		// which the reader keeps across reads; flush returns only the
+		// buffers the batch borrowed itself.
+		var bufPtr *[]byte
+		var buf []byte
+		var nr int
+		var er error
+		if burst != nil {
+			buf, nr, er = burst.read()
+		} else {
+			bufPtr = relayCopyBufferPool.Get().(*[]byte)
+			buf = *bufPtr
+			nr, er = src.Read(buf)
+		}
 		if nr > 0 {
-			segs = append(segs, gatherSeg{bufPtr: bufPtr, view: (*bufPtr)[:nr]})
+			segs = append(segs, gatherSeg{bufPtr: bufPtr, view: buf[:nr]})
 			total += nr
 			// Refresh activity per read, not per flush: a slow producer can
 			// hold a batch open longer than the relay idle bound, and the
 			// read itself is the traffic signal.
 			onActive(int64(nr))
 			// Gather further already-arrived reads while under the batch
-			// bounds. The probe observes socket state only; when it reports
-			// no pending bytes (or the source has no signal at all) the batch
-			// ends and flushes without waiting.
+			// bounds; a source without a pending signal ends the batch
+			// here and flushes without waiting.
 			innerErr := error(nil)
 			for er == nil && total < relayGatherMaxBytes && len(segs) < relayGatherMaxSegments {
 				if !pending() {
@@ -221,7 +257,7 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 				}
 				return written, innerErr, true
 			}
-		} else {
+		} else if bufPtr != nil {
 			relayCopyBufferPool.Put(bufPtr)
 		}
 		if er != nil {

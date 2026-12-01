@@ -58,8 +58,54 @@ var relayBlockingBufferPool = sync.Pool{
 	},
 }
 
-// relayNow is the clock of relayCopyBlocking; tests replace it.
+// relayNow is the clock of relayBurstReader; tests replace it.
 var relayNow = time.Now
+
+// relayBurstReader is the read-buffer policy of a source without a
+// readiness, shared by relayCopyBlocking and the steady gather. The read
+// that may block in Read (the first of a burst) uses the stage; a stage read
+// that fills up borrows the full-size buffer for the rest of the burst, and
+// a full-size read that had to wait for the peer returns that buffer before
+// the next read, once the data it delivered has been written.
+type relayBurstReader struct {
+	src     io.Reader
+	stage   []byte
+	fullPtr *[]byte
+	parked  bool
+}
+
+func newRelayBurstReader(src io.Reader) *relayBurstReader {
+	return &relayBurstReader{src: src, stage: make([]byte, relayStageBufferSize)}
+}
+
+// read performs the next Read. The returned slice aliases a buffer that
+// stays valid until the next call or release; the caller writes it first.
+func (r *relayBurstReader) read() (buf []byte, nr int, err error) {
+	if r.parked {
+		r.release()
+	}
+	if r.fullPtr == nil {
+		nr, err = r.src.Read(r.stage)
+		if nr == len(r.stage) && err == nil {
+			r.fullPtr = relayBlockingBufferPool.Get().(*[]byte)
+		}
+		return r.stage, nr, err
+	}
+	buf = *r.fullPtr
+	start := relayNow()
+	nr, err = r.src.Read(buf)
+	r.parked = relayNow().Sub(start) >= relayStageIdle
+	return buf, nr, err
+}
+
+// release returns the borrowed full-size buffer, if any.
+func (r *relayBurstReader) release() {
+	r.parked = false
+	if r.fullPtr != nil {
+		relayBlockingBufferPool.Put(r.fullPtr)
+		r.fullPtr = nil
+	}
+}
 
 // relayReadiness lets a relay direction park without holding a copy buffer.
 //
@@ -160,36 +206,17 @@ func relayCopyStream(ctx context.Context, dst io.Writer, src io.Reader, ready *r
 }
 
 // relayCopyBlocking copies src into dst with one Write per Read until EOF or
-// a terminal error. It starts on the stage buffer, borrows a full-size buffer
-// once a read fills the stage, and returns it after a read that waited for a
-// quiet peer, so an idle direction pins relayStageBufferSize rather than a
-// full read buffer. record and onActive must be non-nil.
+// a terminal error, reading through relayBurstReader so an idle direction
+// pins relayStageBufferSize rather than a full read buffer. record and
+// onActive must be non-nil.
 func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record func(int64), onActive func(int64)) (written int64, err error) {
-	stage := make([]byte, relayStageBufferSize)
-	var fullPtr *[]byte
-	release := func() {
-		if fullPtr != nil {
-			relayBlockingBufferPool.Put(fullPtr)
-			fullPtr = nil
-		}
-	}
-	defer release()
+	reader := newRelayBurstReader(src)
+	defer reader.release()
 	for {
 		if cerr := ctx.Err(); cerr != nil {
 			return written, cerr
 		}
-		buf := stage
-		var nr int
-		var er error
-		var parkOnStage bool
-		if fullPtr == nil {
-			nr, er = src.Read(buf)
-		} else {
-			buf = *fullPtr
-			start := relayNow()
-			nr, er = src.Read(buf)
-			parkOnStage = relayNow().Sub(start) >= relayStageIdle
-		}
+		buf, nr, er := reader.read()
 		if nr > 0 {
 			nw, werr := relayWriteOnce(dst, buf[:nr], record, onActive)
 			written += int64(nw)
@@ -205,14 +232,6 @@ func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record
 				return written, nil
 			}
 			return written, er
-		}
-		switch {
-		case fullPtr != nil:
-			if parkOnStage {
-				release()
-			}
-		case nr == len(stage):
-			fullPtr = relayBlockingBufferPool.Get().(*[]byte)
 		}
 	}
 }

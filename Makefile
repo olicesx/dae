@@ -83,16 +83,24 @@ endif
 
 BUILD_ARGS := -trimpath -ldflags "-s -w -X github.com/daeuniverse/dae/cmd.Version=$(VERSION) -X github.com/daeuniverse/dae/common/consts.MaxMatchSetLen_=$(MAX_MATCH_SET_LEN)" $(BUILD_ARGS)
 
-.PHONY: clean-ebpf clean-ebpf-test ebpf ebpf-sync ebpf-sync-check ebpf-test-tagged ebpf-test-debug ebpf-test-debug-tagged ebpf-audit dae submodule submodules print-goexperiment print-goexperiment-env print-trace-unsupported
+.PHONY: clean-ebpf clean-ebpf-test ebpf ebpf-sync ebpf-sync-check ebpf-test-tagged ebpf-test-debug ebpf-test-debug-tagged ebpf-audit check-go-patches dae submodule submodules print-goexperiment print-goexperiment-env print-trace-unsupported
 
 ## Begin Dae Build
+# Standard-library patches under scripts/go-patches/<go family>/ reach the binary
+# through a generated -overlay file (scripts/go-stdlib-overlay.sh). The flag is
+# expanded only in the recipe, so `make -s print-goexperiment` and friends do
+# not pay for it. A patch that fails to apply fails the build.
+dae: GO_OVERLAY_FLAG = $(shell scripts/go-stdlib-overlay.sh --flag)
 dae: export GOOS=linux
 ifndef CGO_ENABLED
 dae: export CGO_ENABLED=0
 endif
 dae: ebpf
 	@echo $(CFLAGS)
-	go build -tags=$(shell cat $(BUILD_TAGS_FILE)) -o $(OUTPUT) $(BUILD_ARGS) .
+	go build -tags=$(shell cat $(BUILD_TAGS_FILE)) -o $(OUTPUT) $(BUILD_ARGS) $(GO_OVERLAY_FLAG) .
+
+check-go-patches:
+	scripts/go-stdlib-overlay.sh --check
 ## End Dae Build
 
 ## Begin Git Submodules

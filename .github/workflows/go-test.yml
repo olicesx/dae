@@ -9,6 +9,8 @@ on:
       - "go.sum"
       - ".github/workflows/go-test.yml"
       - "Makefile"
+      - "scripts/go-stdlib-overlay.sh"
+      - "scripts/go-patches/**"
   push:
     branches:
       - main
@@ -19,6 +21,8 @@ on:
       - "go.sum"
       - ".github/workflows/go-test.yml"
       - "Makefile"
+      - "scripts/go-stdlib-overlay.sh"
+      - "scripts/go-patches/**"
 
 permissions: read-all
 
@@ -66,6 +70,13 @@ jobs:
         run: |
           git submodule update --init --recursive
           go test -tags dae_stub_ebpf ./...
+
+      - name: Check the Go standard-library patches
+        # The release build patches crypto/tls through a build overlay
+        # (scripts/go-stdlib-overlay.sh) while the unit tests above run
+        # unpatched. Vet and test the patched packages and the overlay tests
+        # so a toolchain update that breaks the patch fails here, not at release.
+        run: make check-go-patches
 
   go_test_race:
     # Reload, UDP dispatch and connectivity checking are concurrent by

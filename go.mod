@@ -15,7 +15,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/okzk/sdnotify v0.0.0-20240725214427-1c1fdd37c5ac
-	github.com/olicesx/quic-go v0.0.0-20261202023245-1d7660ae3d9b
+	github.com/olicesx/quic-go v0.0.0-20261202040524-19f88ad19a9c
 	github.com/panjf2000/ants/v2 v2.11.5
 	github.com/safchain/ethtool v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.1
@@ -123,8 +123,11 @@ require (
 // compacts queued short stream frames under sustained receive backlog.
 // This pin also allocates the DATAGRAM receive ring on first use: a QUIC
 // connection that never receives a DATAGRAM frame no longer reserves 12 KiB
-// for it (14,070 -> 491 bytes per idle receive queue, measured).
-replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261202023245-1d7660ae3d9b
+// for it (14,070 -> 491 bytes per idle receive queue, measured). The revision
+// also makes an http3 transport test deterministic: it now declares the
+// handshake probe a finished dial can receive, where a scheduling race failed
+// the fork regression job under load.
+replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261202040524-19f88ad19a9c
 
 // github.com/olicesx/utls is refraction-networking/utls v1.8.2 plus the port of
 // Go crypto/tls commit 0d1836382fd0, the change the standard-library overlay
@@ -242,4 +245,4 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // crypto/tls refused every Vision dial over plain TLS, and no unpatched test
 // could see it. scripts/go-stdlib-overlay.sh --check now tests the outbound
 // consumers under the overlay the release binary is built with.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202032145-47b961aeb301
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202040628-5d60e26171b0

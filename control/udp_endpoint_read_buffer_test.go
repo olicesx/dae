@@ -6,6 +6,7 @@
 package control
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/daeuniverse/outbound/netproxy"
+	"github.com/daeuniverse/outbound/protocol/socks5"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 )
@@ -97,4 +99,70 @@ func TestPacketReceiverFallbackEnlargesBufferAfterShortBufferDrop(t *testing.T) 
 	case <-time.After(2 * time.Second):
 		t.Fatal("fallback read loop did not stop")
 	}
+}
+
+// socks5WireConn adapts a UDP socket to the fork packet conn interface the
+// SOCKS5 relay expects: netip addresses on reads, string addresses on writes.
+type socks5WireConn struct{ *net.UDPConn }
+
+func (c socks5WireConn) ReadFrom(b []byte) (int, netip.AddrPort, error) {
+	return c.ReadFromUDPAddrPort(b)
+}
+
+func (c socks5WireConn) WriteTo(b []byte, addr string) (int, error) {
+	return c.WriteToUDPAddrPort(b, netip.MustParseAddrPort(addr))
+}
+
+// TestPacketReceiverFallbackDeliversOversizedRepliesWhole runs the fallback
+// read loop over a real SOCKS5 relay socket. A reply too large for the
+// loop's first buffer is dropped by the transport, which consumes it; the
+// loop must then read with a max-size buffer, so the next oversized reply
+// arrives whole instead of cut to the transport's idea of a small buffer.
+func TestPacketReceiverFallbackDeliversOversizedRepliesWhole(t *testing.T) {
+	open := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	in, relay := open(), open()
+	from := receiverTestFrom()
+	first := bytes.Repeat([]byte{0x61}, 4096)
+	second := bytes.Repeat([]byte{0x62}, 4096)
+	packets := make(chan []byte, 4)
+	pc := socks5.NewPktConn(socks5WireConn{in}, relay.LocalAddr().String(), from.String(), nil)
+	ue := &UdpEndpoint{conn: pc, poolKey: UdpEndpointKey{Dst: from}, handler: func(_ *UdpEndpoint, p []byte, addr netip.AddrPort) error {
+		if addr != from {
+			t.Errorf("decoded address = %v, want %v", addr, from)
+		}
+		packets <- bytes.Clone(p)
+		return nil
+	}}
+	require.False(t, ue.startTransportReceiver(), "the test needs the polling fallback")
+	done := make(chan struct{})
+	go func() { ue.startReadLoop(); close(done) }()
+	t.Cleanup(func() { _ = ue.Close(); <-done })
+
+	header := []byte{0, 0, 0, 1, 203, 0, 113, 7, 0x11, 0x94}
+	addr := in.LocalAddr().(*net.UDPAddr)
+	for _, p := range [][]byte{first, second, []byte("next")} {
+		if _, err := relay.WriteToUDP(append(bytes.Clone(header), p...), addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want []byte, what string) {
+		t.Helper()
+		select {
+		case got := <-packets:
+			require.Equal(t, want, got, what)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no %s", what)
+		}
+	}
+	// The first oversized reply is gone for good: the transport consumed it
+	// before the loop enlarged its buffer. Everything after it is whole.
+	expect(second, "second oversized reply, whole")
+	expect([]byte("next"), "reply after the oversized ones")
 }

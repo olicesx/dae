@@ -15,7 +15,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/okzk/sdnotify v0.0.0-20240725214427-1c1fdd37c5ac
-	github.com/olicesx/quic-go v0.0.0-20261128085253-84aaa9da6f47
+	github.com/olicesx/quic-go v0.0.0-20261202023245-1d7660ae3d9b
 	github.com/panjf2000/ants/v2 v2.11.5
 	github.com/safchain/ethtool v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.1
@@ -121,7 +121,18 @@ require (
 // The fork keeps PMTU probes out of congestion loss vectors, reports actual
 // timer losses, preserves DATAGRAM delivery at GSO batch boundaries, and
 // compacts queued short stream frames under sustained receive backlog.
-replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128085253-84aaa9da6f47
+// This pin also allocates the DATAGRAM receive ring on first use: a QUIC
+// connection that never receives a DATAGRAM frame no longer reserves 12 KiB
+// for it (14,070 -> 491 bytes per idle receive queue, measured).
+replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261202023245-1d7660ae3d9b
+
+// github.com/olicesx/utls is refraction-networking/utls v1.8.2 plus the port of
+// Go crypto/tls commit 0d1836382fd0, the change the standard-library overlay
+// applies: a connection blocked in Read no longer pins a record-sized rawInput
+// buffer or the handshake buffer (about 18 KiB less per idle TLS 1.3
+// connection). rawInput is a *bytes.Buffer from then on, and the pinned
+// outbound resolves both layouts for XTLS Vision.
+replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-0.20261202030609-d2583716a758
 
 //replace github.com/cilium/ebpf v0.20.0
 //replace github.com/daeuniverse/dae-config-dist/go/dae_config => /home/mzz/antlrProjects/dae-config/build/go/dae_config
@@ -221,4 +232,14 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // ReadBuffered, large encode frames are borrowed per write instead of kept
 // per connection, buffered readers of raw TCP underlays hold no window while
 // idle, and the push-mode receiver probes datagram lengths without an address.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202004111-831500df97c6
+// The current pin advances quic-go to the lazy DATAGRAM receive ring and
+// replaces uTLS with the olicesx/utls fork that stops pinning record-sized
+// buffers while blocked in Read. The anytls coalescer returns a burst buffer
+// to a sync.Pool once its flush completes, so an idle connection keeps at
+// most 4 KiB instead of the largest burst it ever wrote (82 KiB -> 46 bytes
+// per idle connection after a 72 KiB burst, measured). XTLS Vision resolves
+// a pooled rawInput in either layout: under the release overlay the stdlib
+// crypto/tls refused every Vision dial over plain TLS, and no unpatched test
+// could see it. scripts/go-stdlib-overlay.sh --check now tests the outbound
+// consumers under the overlay the release binary is built with.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202032145-47b961aeb301

@@ -1,8 +1,8 @@
 # Fork contract validation
 
 The consumer and transport changes form one release unit. Runtime source changes
-are in dae, outbound, and the local quic-go audit branch; qpack does not need a
-version change for these repairs.
+are in dae, outbound, the quic-go fork's integration branch, and the
+`olicesx/utls` fork; qpack does not need a version change for these repairs.
 
 ## Contracts
 
@@ -29,6 +29,25 @@ version change for these repairs.
 - `netproxy.ReadBufferer` is how dae decides that inner reads may be batched:
   a protocol reports the buffered plaintext it can vouch for, and a wrapper
   must not report a window for a stream it cannot read ahead on.
+- A QUIC connection that never receives a DATAGRAM frame never allocates the
+  DATAGRAM receive ring. The first `HandleDatagramFrame` allocates it, under
+  the receive mutex and before the length admission check. FIFO delivery, the
+  drop-when-full limit of 512 queued datagrams, and the blocking and timeout
+  behavior of `Add` are unchanged.
+- The anytls coalescer keeps at most 4 KiB between write bursts. A buffer grown
+  for a larger burst returns to a `sync.Pool` once its flush completes, on
+  every flush path including the self-flush past the hard limit and a flush
+  refused by an expired deadline. Flush points and error reporting are
+  unchanged.
+- A TLS connection blocked in `Read` does not pin a record-sized `rawInput`
+  buffer or its handshake buffer. `crypto/tls` does so through the overlay in
+  `scripts/go-patches/`, uTLS through the `olicesx/utls` fork: `rawInput` is a
+  `*bytes.Buffer`, nil while nothing is buffered, and is pooled before the
+  connection blocks.
+- XTLS Vision resolves `rawInput` on its TLS connection in either layout, the
+  `bytes.Buffer` value of Go 1.27 and upstream uTLS included. A `*bytes.Buffer`
+  is loaded as an `unsafe.Pointer` so the garbage collector still sees it, and
+  nil means there is no raw input to drain.
 
 ## Test the working copies together
 
@@ -114,3 +133,12 @@ of each fork under its own declared dependencies.
 QPACK interoperability tests require a Git submodule corpus unavailable in its
 module zip. Keep those in the standalone gate, which initializes the submodule;
 select the QPACK root package in the consumer gate.
+
+`Go Unit Test` runs `make check-go-patches` whenever `go.mod`, `go.sum`, Go
+sources, the overlay script, or the patches change. It vets and tests the
+patched `crypto/tls` packages, then the whole outbound module under the same
+overlay, and fails if a patch no longer applies to the toolchain. Unit tests
+run unpatched and cannot see a layout change inside `crypto/tls`: when
+`rawInput` became a `*bytes.Buffer`, XTLS Vision dialed nothing in the overlay
+build while every unpatched test stayed green. Code that reflects into the
+package is validated by this gate, not by the unpatched suites.

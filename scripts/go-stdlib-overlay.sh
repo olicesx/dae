@@ -18,8 +18,9 @@
 #   scripts/go-stdlib-overlay.sh --flag    print "-overlay=<path>" or nothing
 #   scripts/go-stdlib-overlay.sh --check   rebuild, then vet and test the patched
 #                                          packages (their own test suite, minus
-#                                          TestBogoSuite) and run the gopatches
-#                                          tests
+#                                          TestBogoSuite), test the outbound
+#                                          consumers under the same overlay, and
+#                                          run the gopatches tests
 set -euo pipefail
 
 mode="${1:-}"
@@ -124,4 +125,12 @@ elif [ "$mode" = "--check" ]; then
   go test -overlay "$overlay" -count=1 -timeout 20m \
     -skip '^TestBogoSuite$|^TestVerifyHostname$|^TestRealResumption$' $pkgs
   go test -overlay "$overlay" -count=1 -tags gopatches ./scripts/go-patches
+  # The release binary ships the patched crypto/tls. Consumers that reach into
+  # the package by reflection see the patched layout, not the toolchain's one,
+  # while the fork regression job tests them unpatched: rawInput becoming a
+  # *bytes.Buffer broke XTLS Vision under this overlay with every unpatched
+  # test still green. Test them the way the binary is built.
+  consumers="github.com/daeuniverse/outbound/..."
+  echo "go-stdlib-overlay: checking patched-package consumers: $consumers"
+  go test -overlay "$overlay" -mod=readonly -count=1 -short -timeout 20m $consumers
 fi

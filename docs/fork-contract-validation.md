@@ -20,6 +20,15 @@ version change for these repairs.
   deadlines. An adapter delegating `SetWriteDeadline` must preserve that behavior
   declaration; an adapter providing its own deadline semantics declares its own
   behavior.
+- A polling `ReadFrom` whose buffer cannot hold the datagram returns a typed
+  drop whose cause is `io.ErrShortBuffer`, never a truncated copy. dae
+  classifies it as a datagram drop and keeps the session; its UDP fallback
+  read loop reads with a max-size buffer from then on. Receive loops that
+  multiplex other traffic (hysteria2 obfs, udphop) read on after that drop
+  instead of surfacing it to quic-go.
+- `netproxy.ReadBufferer` is how dae decides that inner reads may be batched:
+  a protocol reports the buffered plaintext it can vouch for, and a wrapper
+  must not report a window for a stream it cannot read ahead on.
 
 ## Test the working copies together
 

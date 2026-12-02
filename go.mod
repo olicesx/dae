@@ -206,4 +206,19 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // The probe now carries its own negative controls, so the instrument the three
 // conformance tests trust is itself tested, and TestCloseDuringDialCancelsHandshake
 // no longer decides by coin flip whether the dial took the cancellation branch.
+// This pin makes an oversized datagram a typed drop instead of a silent cut.
+// A polling ReadFrom whose buffer cannot hold the datagram returns
+// netproxy.DatagramDropped(io.ErrShortBuffer) (socks5, shadowsocks_stream,
+// juicity, shadowsocksr, direct), never a truncated copy, and the hysteria2
+// obfs and udphop receive loops read on after that drop instead of handing it
+// to quic-go. dae classifies it as a datagram drop and its UDP fallback read
+// loop reads with a max-size buffer from then on, so only the datagram that
+// triggered the drop is lost.
+// The pin also stops idle protocol state from staying resident: httpupgrade
+// frees its handshake reader once the pre-read bytes drain, anytls drops
+// drained read-buffer aliases, vmess, shadowsocks, shadowsocks_2022,
+// shadowsocks_stream and vless vision report their buffered plaintext from
+// ReadBuffered, large encode frames are borrowed per write instead of kept
+// per connection, buffered readers of raw TCP underlays hold no window while
+// idle, and the push-mode receiver probes datagram lengths without an address.
 replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202004111-831500df97c6

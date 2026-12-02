@@ -206,4 +206,4 @@ replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261128
 // The probe now carries its own negative controls, so the instrument the three
 // conformance tests trust is itself tested, and TestCloseDuringDialCancelsHandshake
 // no longer decides by coin flip whether the dial took the cancellation branch.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261201093411-894f5cbaa14d
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202004111-831500df97c6

@@ -44,10 +44,17 @@ are in dae, outbound, the quic-go fork's integration branch, and the
   `scripts/go-patches/`, uTLS through the `olicesx/utls` fork: `rawInput` is a
   `*bytes.Buffer`, nil while nothing is buffered, and is pooled before the
   connection blocks.
-- XTLS Vision resolves `rawInput` on its TLS connection in either layout, the
-  `bytes.Buffer` value of Go 1.27 and upstream uTLS included. A `*bytes.Buffer`
-  is loaded as an `unsafe.Pointer` so the garbage collector still sees it, and
-  nil means there is no raw input to drain.
+- XTLS Vision locates `rawInput` on its TLS connection in either layout, the
+  `bytes.Buffer` value of Go 1.27 and upstream uTLS included, and resolves the
+  buffer each time it drains it: the pooled layout re-points the field on every
+  record read, so the buffer captured at `NewConn` is empty by the
+  `commandPaddingDirect` handoff while the raw bytes that followed the direct
+  frame sit in the connection's current one. A `*bytes.Buffer` is loaded as an
+  `unsafe.Pointer` so the garbage collector still sees it, and nil means there
+  is no raw input to drain. The E2E test
+  `TestE2EVlessVisionDirectHandoffDrainsPooledRawInput` coalesces the direct
+  frame and the first raw record with `TCP_CORK`; this gate runs it for both
+  layouts.
 
 ## Test the working copies together
 

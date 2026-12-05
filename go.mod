@@ -243,6 +243,14 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // per idle connection after a 72 KiB burst, measured). XTLS Vision resolves
 // a pooled rawInput in either layout: under the release overlay the stdlib
 // crypto/tls refused every Vision dial over plain TLS, and no unpatched test
-// could see it. scripts/go-stdlib-overlay.sh --check now tests the outbound
 // consumers under the overlay the release binary is built with.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261202040628-5d60e26171b0
+// XTLS Vision resolves that rawInput when it drains it instead of caching
+// the buffer at NewConn: the fork and the release overlay re-point the pooled
+// *bytes.Buffer on every record read, so the cached one was empty by the
+// commandPaddingDirect handoff while the raw bytes that followed the direct
+// frame sat in the connection's current buffer. Those bytes were dropped,
+// which corrupted or stalled every inner TLS 1.3 stream received through
+// xtls-rprx-vision whenever the direct frame and the first raw record
+// reached the client in one TCP read, DoH upstreams over a REALITY node
+// among them.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261205041548-d85c6bd746f2

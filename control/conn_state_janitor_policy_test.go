@@ -109,6 +109,35 @@ func TestConnStateStale(t *testing.T) {
 	}
 }
 
+// TestTCPConnStateStale pins the one exemption of reload stale retirement:
+// a routed DIRECT verdict keeps its entry, because the kernel stamps the
+// cached mark on every established packet of that flow and nothing else can.
+func TestTCPConnStateStale(t *testing.T) {
+	const nowNano = int64(1) << 50
+	forwarded := consts.OutboundUserDefinedMin
+	// The reload requested stale retirement 30 minutes before nowNano.
+	reloadBeforeNs := uint64(nowNano - int64(30*time.Minute))
+	cases := []struct {
+		name          string
+		value         bpfConnState
+		staleBeforeNs uint64
+		stale         bool
+	}{
+		{"no threshold disables the check", tcpBackstopEntry(nowNano, time.Hour, 0, true, forwarded), 0, false},
+		{"forwarded refreshed after the reload", tcpBackstopEntry(nowNano, 0, 0, true, forwarded), reloadBeforeNs, false},
+		{"forwarded stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, true, forwarded), reloadBeforeNs, true},
+		{"blocked stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, true, consts.OutboundBlock), reloadBeforeNs, true},
+		{"direct refreshed after the reload", tcpBackstopEntry(nowNano, 0, 0, true, consts.OutboundDirect), reloadBeforeNs, false},
+		{"direct stale since the reload keeps its mark", tcpBackstopEntry(nowNano, time.Hour, 0, true, consts.OutboundDirect), reloadBeforeNs, false},
+		{"routing-less entry stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, false, consts.OutboundDirect), reloadBeforeNs, true},
+	}
+	for _, tc := range cases {
+		if got := tcpConnStateStale(&tc.value, tc.staleBeforeNs); got != tc.stale {
+			t.Errorf("%s: tcpConnStateStale = %v, want %v", tc.name, got, tc.stale)
+		}
+	}
+}
+
 // TestConnStateUsagePercent covers the number both the pressure state machine
 // and the capacity warning are driven by: 90% of the default 65536 entries is
 // the warning threshold.

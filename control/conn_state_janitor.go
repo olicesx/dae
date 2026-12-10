@@ -323,6 +323,20 @@ func connStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 	return staleBeforeNs > 0 && (value.LastSeenNs == 0 || value.LastSeenNs < staleBeforeNs)
 }
 
+// tcpConnStateStale reports whether the reload that requested stale
+// retirement owns this TCP entry: it was last refreshed before the reload and
+// carries a verdict that generation computed. A DIRECT verdict is exempt for
+// the same reason the unpinned backstop skips it: the kernel serves that flow
+// from this entry alone, and an established packet that finds it gone is
+// passed on without the cached mark. Retiring it could not re-route the
+// connection either, because only a SYN is routed.
+func tcpConnStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
+	if !connStateStale(value, staleBeforeNs) {
+		return false
+	}
+	return value.Meta.Data.HasRouting == 0 || value.Meta.Data.Outbound != uint8(consts.OutboundDirect)
+}
+
 // tcpConnStateBackstops are the idle ages after which the janitor retires a
 // TCP conn_state entry that no live flow pins:
 //
@@ -492,9 +506,10 @@ func (c *ControlPlane) cleanupConnStateMapBeforeLocked(aggressiveCleanup bool, s
 					}
 					// The backstops reach what no flow owns; the stale threshold
 					// additionally retires what the retired generation left
-					// behind.
+					// behind, except for DIRECT, which keeps its entry for the
+					// reason tcpConnStateStale gives.
 					if tcpConnStateExpired(&value, nowNano, tcpBackstops) ||
-						connStateStale(&value, staleBeforeNs) {
+						tcpConnStateStale(&value, staleBeforeNs) {
 						tcpKeysToDelete = append(tcpKeysToDelete, key)
 					}
 				}

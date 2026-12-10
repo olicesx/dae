@@ -102,6 +102,7 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	forwardedFresh.LastSeenNs = uint64(now - sec)
 	directOld := forwardedOld
 	directOld.Meta.Data.Outbound = uint8(consts.OutboundDirect)
+	directOld.Meta.Data.Mark = 0x80
 
 	// A live flow is the pin, not an age: the entry below is past the
 	// unpinned backstop and past the stale marker further down, and must
@@ -172,6 +173,17 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	}
 	if err := m.Lookup(pinnedKey, &bpfConnState{}); err != nil {
 		t.Errorf("a pinned entry must survive the stale marker too: %v", err)
+	}
+
+	// A DIRECT flow is served from its entry alone: without it the kernel
+	// passes established packets on without the cached mark. This entry is
+	// older than the marker and must survive anyway.
+	var directState bpfConnState
+	directKey := tcpKey(2011, 443, 15)
+	if err := m.Lookup(directKey, &directState); err != nil {
+		t.Errorf("a direct(mark) entry older than staleBeforeNs must keep its entry: %v", err)
+	} else if directState.Meta.Data.Mark != 0x80 {
+		t.Errorf("direct(mark) entry lost its mark: %#x", directState.Meta.Data.Mark)
 	}
 
 	// A stopped control plane must not touch the map at all.

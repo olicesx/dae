@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/daeuniverse/dae/common/consts"
 	componentdns "github.com/daeuniverse/dae/component/dns"
 	componentdialer "github.com/daeuniverse/dae/component/outbound/dialer"
 	"github.com/daeuniverse/outbound/netproxy"
@@ -299,7 +300,7 @@ func TestConnStateJanitorRetiresRoutinglessTCPBackstop(t *testing.T) {
 		netip.MustParseAddrPort("192.0.2.30:41003"), dst, unix.IPPROTO_TCP)
 	seedRoutinglessConnState(t, f.connState, routinglessStale, agedNs)
 	seedRoutinglessConnState(t, f.connState, routinglessFresh, freshNs)
-	seedConnState(t, f.connState, routingStale, agedNs, 0)
+	seedConnState(t, f.connState, routingStale, agedNs, 0, consts.OutboundUserDefinedMin)
 
 	_, scratch := f.plane.maintenanceState()
 	f.plane.cleanupConnStateMapBeforeLocked(false, 0, scratch)

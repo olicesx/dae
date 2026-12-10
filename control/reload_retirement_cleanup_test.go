@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cilium/ebpf"
+	"github.com/daeuniverse/dae/common/consts"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sys/unix"
 )
@@ -69,6 +70,9 @@ func redirectTrackExists(m *ebpf.Map, key bpfRedirectTuple) bool {
 // cleanups: entries idle since before the request (and below every TTL) are
 // purged immediately, entries refreshed after the request survive, and
 // pinned adopted-but-idle entries are exempt in both the conn-state and
+// redirect-track maps. A routed TCP entry caching DIRECT is the exception:
+// an established connection is served from that entry alone and never
+// re-routes, so it keeps the entry even when stale.
 // redirect-track maps.
 func TestRunReloadRetirementCleanupForwardsStaleThreshold(t *testing.T) {
 	f := newReloadRetirementCleanupFixture(t)
@@ -95,14 +99,21 @@ func TestRunReloadRetirementCleanupForwardsStaleThreshold(t *testing.T) {
 		netip.MustParseAddrPort("192.0.2.10:40004"), dst, unix.IPPROTO_TCP)
 	tcpFresh := bpfTuplesKeyFromAddrPorts(
 		netip.MustParseAddrPort("192.0.2.10:40005"), dst, unix.IPPROTO_TCP)
+	tcpDirectStale := bpfTuplesKeyFromAddrPorts(
+		netip.MustParseAddrPort("192.0.2.10:40006"), dst, unix.IPPROTO_TCP)
 
-	seedConnState(t, f.connState, udpStale, staleNs, 0)
-	seedConnState(t, f.connState, udpFresh, freshNs, 0)
-	seedConnState(t, f.connState, udpPinned, staleNs, 0)
+	// A UDP packet routes again once its entry is gone, so a stale UDP entry
+	// retires whatever verdict it caches; only TCP differs, see below.
+	seedConnState(t, f.connState, udpStale, staleNs, 0, consts.OutboundDirect)
+	seedConnState(t, f.connState, udpFresh, freshNs, 0, consts.OutboundUserDefinedMin)
+	seedConnState(t, f.connState, udpPinned, staleNs, 0, consts.OutboundUserDefinedMin)
 	// State 0 = established; established TCP has no TTL in the janitor, so
-	// the orphan below can only be retired via the stale threshold.
-	seedConnState(t, f.connState, tcpOrphan, staleNs, 0)
-	seedConnState(t, f.connState, tcpFresh, freshNs, 0)
+	// the entries below can only be retired via the stale threshold.
+	seedConnState(t, f.connState, tcpOrphan, staleNs, 0, consts.OutboundUserDefinedMin)
+	seedConnState(t, f.connState, tcpFresh, freshNs, 0, consts.OutboundUserDefinedMin)
+	// A DIRECT flow is served from its entry alone and never re-routes: losing
+	// it would strip the cached mark from an established connection.
+	seedConnState(t, f.connState, tcpDirectStale, staleNs, 0, consts.OutboundDirect)
 
 	// Redirect-track entries are keyed by the host-pair (ports are dropped in
 	// redirectTupleForFlow), so the stale entry needs a distinct source IP to
@@ -140,10 +151,11 @@ func TestRunReloadRetirementCleanupForwardsStaleThreshold(t *testing.T) {
 
 	// Entries that must survive: refreshed-after-request, or pinned.
 	for name, exists := range map[string]bool{
-		"udp fresh":       connStateExists(f.connState, udpFresh),
-		"udp pinned":      connStateExists(f.connState, udpPinned),
-		"tcp fresh":       connStateExists(f.connState, tcpFresh),
-		"redirect pinned": redirectTrackExists(f.redirectTrack, redirectPinned),
+		"udp fresh":        connStateExists(f.connState, udpFresh),
+		"udp pinned":       connStateExists(f.connState, udpPinned),
+		"tcp fresh":        connStateExists(f.connState, tcpFresh),
+		"tcp direct stale": connStateExists(f.connState, tcpDirectStale),
+		"redirect pinned":  redirectTrackExists(f.redirectTrack, redirectPinned),
 	} {
 		if !exists {
 			t.Errorf("%s: entry missing after cleanup", name)
@@ -191,7 +203,7 @@ func TestRunReloadRetirementCleanupZeroThresholdSkipsCleanup(t *testing.T) {
 		netip.MustParseAddrPort("198.51.100.21:443"),
 		unix.IPPROTO_UDP,
 	)
-	seedConnState(t, f.connState, key, nowNs-1_000_000_000, 0)
+	seedConnState(t, f.connState, key, nowNs-1_000_000_000, 0, consts.OutboundDirect)
 
 	f.plane.RunReloadRetirementCleanup(0)
 
@@ -200,9 +212,12 @@ func TestRunReloadRetirementCleanupZeroThresholdSkipsCleanup(t *testing.T) {
 	}
 }
 
-func seedConnState(t *testing.T, m *ebpf.Map, key bpfTuplesKey, lastSeenNs uint64, state uint8) {
+// seedConnState writes a routed conn_state entry that caches outbound.
+func seedConnState(t *testing.T, m *ebpf.Map, key bpfTuplesKey, lastSeenNs uint64, state uint8, outbound consts.OutboundIndex) {
 	t.Helper()
 	value := bpfConnState{LastSeenNs: lastSeenNs, State: state}
+	value.Meta.Data.HasRouting = 1
+	value.Meta.Data.Outbound = uint8(outbound)
 	value.Meta.Data.HasRouting = 1
 	if err := m.Update(&key, &value, ebpf.UpdateAny); err != nil {
 		t.Fatalf("seed conn state: %v", err)

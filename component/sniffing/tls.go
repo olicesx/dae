@@ -27,6 +27,11 @@ func (s *Sniffer) SniffTls() (d string, err error) {
 	// https://www.rfc-editor.org/rfc/rfc8446#page-27
 	boundary := 5
 	if s.buf.Len() < boundary {
+		// A record header can arrive split across reads. While what arrived
+		// still reads like one, only a stream can complete it.
+		if s.stream && isTlsRecordHeaderPrefix(s.buf.Bytes()) {
+			return "", ErrNeedMore
+		}
 		return "", ErrNotApplicable
 	}
 
@@ -40,6 +45,16 @@ func (s *Sniffer) SniffTls() (d string, err error) {
 		return "", ErrNeedMore
 	}
 	return extractSniFromTls(quicutils.BuiltinBytesLocator(search[:length]))
+}
+
+// isTlsRecordHeaderPrefix reports whether data is the start of a TLS record
+// header: the handshake content type, followed by major version 3 once that
+// byte has arrived.
+func isTlsRecordHeaderPrefix(data []byte) bool {
+	if len(data) == 0 || data[0] != ContentType_HandShake {
+		return false
+	}
+	return len(data) < 2 || data[1] == 0x03
 }
 
 func extractSniFromTls(search quicutils.Locator) (sni string, err error) {

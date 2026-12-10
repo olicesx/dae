@@ -36,6 +36,17 @@ func isValidHttpMethod(method []byte) bool {
 	return false
 }
 
+// isHttpMethodPrefix reports whether data is the start of a recognized HTTP
+// method, a complete method without its space included.
+func isHttpMethodPrefix(data []byte) bool {
+	for _, m := range httpMethods {
+		if len(data) <= len(m) && bytes.HasPrefix(m, data) {
+			return true
+		}
+	}
+	return false
+}
+
 // sniffHTTPMaxBufferedSize bounds how far the sniffer keeps accumulating an
 // unfinished header block before giving up. The absolute sniffing deadline
 // already bounds the wait in time; this bounds it in space, mirroring how the
@@ -129,6 +140,12 @@ func (s *Sniffer) SniffHttp() (d string, err error) {
 	}
 	method, _, found := bytes.Cut(search, []byte(" "))
 	if !found {
+		// The space after the method can arrive in a later read. Only a
+		// stream can supply it, and only while the bytes so far spell the
+		// start of a method.
+		if s.stream && isHttpMethodPrefix(search) {
+			return "", ErrNeedMore
+		}
 		return "", ErrNotApplicable
 	}
 	if !isValidHttpMethod(method) {

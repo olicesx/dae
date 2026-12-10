@@ -120,6 +120,55 @@ func TestDomainPatternsAreCaseInsensitive(t *testing.T) {
 	}
 }
 
+// TestAnchorCharsInNameForgeNoMatch: "^" and "$" are the anchors of the
+// stored patterns. A name carrying one used to match through them
+// (x^example.com hit full:example.com); it must now leave the anchored
+// matchers alone, while a regex rule still reads the name as text.
+func TestAnchorCharsInNameForgeNoMatch(t *testing.T) {
+	matcher := NewAhocorasickSlimtrie(logrus.StandardLogger(), 32)
+	matcher.AddSet(0, []string{"example.com"}, consts.RoutingDomainKey_Full)
+	matcher.AddSet(1, []string{"example.com"}, consts.RoutingDomainKey_Suffix)
+	matcher.AddSet(2, []string{"ample"}, consts.RoutingDomainKey_Keyword)
+	matcher.AddSet(3, []string{"example"}, consts.RoutingDomainKey_Regex)
+	if err := matcher.Build(); err != nil {
+		t.Fatal(err)
+	}
+	if bitmap := matcher.MatchDomainBitmap("example.com"); bitmap[0] != 0b1111 {
+		t.Fatalf("control: MatchDomainBitmap(\"example.com\") = %032b, want the four rules", bitmap[0])
+	}
+	if bitmap := matcher.MatchDomainBitmap("www.example.com"); bitmap[0] != 0b1110 {
+		t.Fatalf("control: MatchDomainBitmap(\"www.example.com\") = %032b, want every rule but full", bitmap[0])
+	}
+	for _, name := range []string{"x^example.com", "example$.com", "www$example.com"} {
+		bitmap := matcher.MatchDomainBitmap(name)
+		if bitmap[0]&0b111 != 0 {
+			t.Errorf("MatchDomainBitmap(%q) = %032b: no anchored rule may match a name with an anchor char", name, bitmap[0])
+		}
+		if bitmap[0]&(1<<3) == 0 {
+			t.Errorf("MatchDomainBitmap(%q) = %032b: the regex rule must still match", name, bitmap[0])
+		}
+	}
+}
+
+// TestAnchorInPatternIsRejected: a full or suffix pattern carrying its own
+// "^" can never match, so it is rejected like any other invalid pattern
+// instead of being stored as a dead rule.
+func TestAnchorInPatternIsRejected(t *testing.T) {
+	matcher := NewAhocorasickSlimtrie(logrus.StandardLogger(), 32)
+	matcher.AddSet(0, []string{"^example.com"}, consts.RoutingDomainKey_Full)
+	matcher.AddSet(1, []string{"example^.com"}, consts.RoutingDomainKey_Suffix)
+	matcher.AddSet(2, []string{"example.com"}, consts.RoutingDomainKey_Full)
+	if err := matcher.Build(); err != nil {
+		t.Fatal(err)
+	}
+	if got := matcher.SkippedDomainCount(); got != 2 {
+		t.Fatalf("SkippedDomainCount() = %d, want 2", got)
+	}
+	if bitmap := matcher.MatchDomainBitmap("example.com"); bitmap[0] != 1<<2 {
+		t.Fatalf("MatchDomainBitmap(\"example.com\") = %032b, want only the valid rule", bitmap[0])
+	}
+}
+
 func TestAddSetRejectsOutOfBoundsBitIndex(t *testing.T) {
 	// An index equal to bitLength used to panic on the toBuildTrie write;
 	// it must surface as a Build error instead.

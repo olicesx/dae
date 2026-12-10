@@ -105,7 +105,7 @@ nextPattern:
 		switch typ {
 		case consts.RoutingDomainKey_Full:
 			for _, r := range []byte(d) {
-				if !ValidDomainChars.IsValidChar(r) {
+				if isInvalidDomainPatternByte(r) {
 					skippedInThisSet++
 					n.noteSkippedDomain("full", bitIndex, d, r)
 					continue nextPattern
@@ -114,7 +114,7 @@ nextPattern:
 			n.toBuildTrie[bitIndex] = append(n.toBuildTrie[bitIndex], "^"+d+"$")
 		case consts.RoutingDomainKey_Suffix:
 			for _, r := range []byte(d) {
-				if !ValidDomainChars.IsValidChar(r) {
+				if isInvalidDomainPatternByte(r) {
 					skippedInThisSet++
 					n.noteSkippedDomain("suffix", bitIndex, d, r)
 					continue nextPattern
@@ -147,6 +147,13 @@ nextPattern:
 		}
 	}
 	n.logSkippedDomainSummary(bitIndex, typ, skippedInThisSet)
+}
+
+// isInvalidDomainPatternByte reports whether r may not appear in a full or
+// suffix pattern. "^" is a valid trie character only because the builder
+// adds it as the anchor itself: a pattern carrying its own can never match.
+func isInvalidDomainPatternByte(r byte) bool {
+	return r == '^' || !ValidDomainChars.IsValidChar(r)
 }
 
 // noteSkippedDomain records one routing pattern rejected as invalid. The first
@@ -273,27 +280,33 @@ func (n *AhocorasickSlimtrie) matchDomainBitmapUncached(domain string) (bitmap [
 	// 		return bitmap
 	// 	}
 	// }
-	// Suffix matching.
-	suffixTrieDomain := ToSuffixTrieString("^" + domain)
-	for _, i := range n.validTrieIndexes {
-		if bitmap[i/32]&(1<<(i%32)) > 0 {
-			// Already matched.
-			continue
+	// "^" and "$" are the anchors of the stored patterns and never part of a
+	// name. A query carrying one would forge them: x^example.com matched
+	// full:example.com. Such a name skips the anchored matchers; every other
+	// character stays unverified (dae#528).
+	if !strings.ContainsAny(domain, "^$") {
+		// Suffix matching.
+		suffixTrieDomain := ToSuffixTrieString("^" + domain)
+		for _, i := range n.validTrieIndexes {
+			if bitmap[i/32]&(1<<(i%32)) > 0 {
+				// Already matched.
+				continue
+			}
+			if n.trie[i].HasPrefix(suffixTrieDomain) {
+				bitmap[i/32] |= 1 << (i % 32)
+			}
 		}
-		if n.trie[i].HasPrefix(suffixTrieDomain) {
-			bitmap[i/32] |= 1 << (i % 32)
-		}
-	}
-	// Keyword matching.
-	// Add magic chars as head and tail.
-	acDomain := "^" + domain + "$"
-	for _, i := range n.validAcIndexes {
-		if bitmap[i/32]&(1<<(i%32)) > 0 {
-			// Already matched.
-			continue
-		}
-		if n.ac[i].Contains([]byte(acDomain)) {
-			bitmap[i/32] |= 1 << (i % 32)
+		// Keyword matching.
+		// Add magic chars as head and tail.
+		acDomain := "^" + domain + "$"
+		for _, i := range n.validAcIndexes {
+			if bitmap[i/32]&(1<<(i%32)) > 0 {
+				// Already matched.
+				continue
+			}
+			if n.ac[i].Contains([]byte(acDomain)) {
+				bitmap[i/32] |= 1 << (i % 32)
+			}
 		}
 	}
 	// Regex matching.

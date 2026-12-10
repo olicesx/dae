@@ -166,6 +166,37 @@ func (t *domainRoutingTracker) applyOwnerSnapshotLocked(ownerKey string, snapsho
 	}
 }
 
+// domainRoutingBatchDelete and domainRoutingBatchUpdate are the package-local
+// seams for the kernel writes of syncOwnerForSlot. Production wiring is the
+// pair in bpf_utils.go; tests substitute them to drive a failed sync against
+// a recorded kernel state without a real BPF map.
+var (
+	domainRoutingBatchDelete = BpfMapBatchDelete
+	domainRoutingBatchUpdate = BpfMapBatchUpdate
+)
+
+// undoRetiredForSlot puts the keys a failed sync retired from the slot back
+// with the bitmaps the tracker still holds for them, so that the kernel and
+// the tracker stay in step. A failed update needs no undo: its keys differ
+// from the tracker, so the next sync writes them again. The sync error is
+// returned as is unless the restore fails too, in which case the tracker is
+// the only record of those routes and the error says so.
+func (t *domainRoutingTracker) undoRetiredForSlot(m *ebpf.Map, keys []bpfRoutingEpochIp, err error) error {
+	if len(keys) == 0 {
+		return err
+	}
+	values := make([]bpfDomainRouting, 0, len(keys))
+	for _, key := range keys {
+		values = append(values, t.ips[key.Addr].merged)
+	}
+	if _, restoreErr := domainRoutingBatchUpdate(m, keys, values, &ebpf.BatchOptions{
+		ElemFlags: uint64(ebpf.UpdateAny),
+	}); restoreErr != nil {
+		return fmt.Errorf("%w; restoring the retired entries failed, so the kernel now lacks them: %v", err, restoreErr)
+	}
+	return err
+}
+
 func (t *domainRoutingTracker) syncOwnerForSlot(
 	m *ebpf.Map,
 	slot uint32,
@@ -212,13 +243,19 @@ func (t *domainRoutingTracker) syncOwnerForSlot(
 	if m != nil {
 		// Delete before update: retiring stale entries frees room in a map that
 		// is close to full, so the update below is more likely to fit.
+		//
+		// From that delete on the kernel runs ahead of the tracker, which only
+		// applyOwnerSnapshotLocked advances. If the sync fails before then, the
+		// retired keys go back with the bitmaps the tracker still holds for them:
+		// a later sync compares the desired bitmap with the tracker, so a key the
+		// tracker lists but the kernel lacks would never be written again.
 		if len(keysToDelete) > 0 {
-			if _, err := BpfMapBatchDelete(m, keysToDelete); err != nil {
-				return fmt.Errorf("delete domain_routing_map: %w", err)
+			if _, err := domainRoutingBatchDelete(m, keysToDelete); err != nil {
+				return t.undoRetiredForSlot(m, keysToDelete, fmt.Errorf("delete domain_routing_map: %w", err))
 			}
 		}
 		if len(keysToUpdate) > 0 {
-			if _, err := BpfMapBatchUpdate(m, keysToUpdate, valuesToUpdate, &ebpf.BatchOptions{
+			if _, err := domainRoutingBatchUpdate(m, keysToUpdate, valuesToUpdate, &ebpf.BatchOptions{
 				ElemFlags: uint64(ebpf.UpdateAny),
 			}); err != nil {
 				if isBpfMapFullError(err) {
@@ -226,9 +263,10 @@ func (t *domainRoutingTracker) syncOwnerForSlot(
 					// recomputed and retried once DNS cache expiry frees
 					// entries. Reporting a distinguishable error lets the
 					// caller keep serving the answer instead of failing it.
-					return fmt.Errorf("update domain_routing_map: %w: %w", ErrBpfMapFull, err)
+					return t.undoRetiredForSlot(m, keysToDelete,
+						fmt.Errorf("update domain_routing_map: %w: %w", ErrBpfMapFull, err))
 				}
-				return fmt.Errorf("update domain_routing_map: %w", err)
+				return t.undoRetiredForSlot(m, keysToDelete, fmt.Errorf("update domain_routing_map: %w", err))
 			}
 		}
 	}

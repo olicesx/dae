@@ -181,6 +181,48 @@ func TestPrefix2bin128NormalizesIPv4MappedPrefixes(t *testing.T) {
 	}
 }
 
+// TestTrieDefaultRouteMatchesEverything is the ::/0 regression: the encoder
+// spelled the default route as the 128 zero bits of the exact address ::, so
+// an ipset holding ::/0 matched nothing but :: itself, while the kernel's LPM
+// trie matched everything. 0.0.0.0/0 always took the mapped 96-bit prefix.
+func TestTrieDefaultRouteMatchesEverything(t *testing.T) {
+	if got := Prefix2bin128(netip.MustParsePrefix("::/0")); got != "" {
+		t.Fatalf("::/0 bin = %q (%d bits), want the empty key", got, len(got))
+	}
+	if got := Prefix2bin128(netip.MustParsePrefix("0.0.0.0/0")); len(got) != 96 {
+		t.Fatalf("0.0.0.0/0 bin length = %d, want 96", len(got))
+	}
+	lookup := func(tr *Trie, addr string) bool {
+		// Mirror the production query encoding: addresses always enter as
+		// 16 bytes, so IPv4 is looked up in its ::ffff: mapped form.
+		a := netip.MustParseAddr(addr).As16()
+		return tr.HasPrefix(Prefix2bin128(netip.PrefixFrom(netip.AddrFrom16(a), 128)))
+	}
+	for _, cidrs := range [][]string{{"::/0"}, {"10.0.0.0/8", "::/0"}} {
+		var prefixes []netip.Prefix
+		for _, cidr := range cidrs {
+			prefixes = append(prefixes, netip.MustParsePrefix(cidr))
+		}
+		tr, err := NewTrieFromPrefixes(prefixes)
+		if err != nil {
+			t.Fatalf("NewTrieFromPrefixes(%v): %v", cidrs, err)
+		}
+		for _, addr := range []string{"2606:4700::1111", "::1", "10.1.2.3", "203.0.113.9"} {
+			if !lookup(tr, addr) {
+				t.Errorf("%v must match %v", addr, cidrs)
+			}
+		}
+	}
+	// The exact address keeps its own entry.
+	exact, err := NewTrieFromPrefixes([]netip.Prefix{netip.MustParsePrefix("::/128")})
+	if err != nil {
+		t.Fatalf("NewTrieFromPrefixes(::/128): %v", err)
+	}
+	if !lookup(exact, "::") || lookup(exact, "::1") {
+		t.Fatalf("::/128 must match :: and only ::")
+	}
+}
+
 func TestTrieIPv4MappedPrefixDoesNotMatchAllIPv4(t *testing.T) {
 	tr, err := NewTrieFromPrefixes([]netip.Prefix{netip.MustParsePrefix("::ffff:1.2.3.0/24")})
 	if err != nil {

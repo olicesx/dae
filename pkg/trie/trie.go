@@ -118,6 +118,12 @@ func Prefix2bin128(prefix netip.Prefix) (bin128 string) {
 	if addr.Is4() {
 		n += 96
 	}
+	if n == 0 {
+		// ::/0 covers every address, and the empty key already does: the root
+		// is a leaf. The loop below could only spell out single addresses, and
+		// it turned ::/0 into the 128 zero bits of the exact address ::.
+		return ""
+	}
 	ip := addr.As16()
 	buf := pool.GetBuffer()
 	defer pool.PutBuffer(buf)

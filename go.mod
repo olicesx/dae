@@ -15,7 +15,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/okzk/sdnotify v0.0.0-20240725214427-1c1fdd37c5ac
-	github.com/olicesx/quic-go v0.0.0-20261202040524-19f88ad19a9c
+	github.com/olicesx/quic-go v0.0.0-20261210132057-de711927e882
 	github.com/panjf2000/ants/v2 v2.11.5
 	github.com/safchain/ethtool v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.1
@@ -127,7 +127,12 @@ require (
 // also makes an http3 transport test deterministic: it now declares the
 // handshake probe a finished dial can receive, where a scheduling race failed
 // the fork regression job under load.
-replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261202040524-19f88ad19a9c
+// This pin caps a GSO batch at 64 segments. Linux rejects more than 128
+// (UDP_MAX_SEGMENTS) with EINVAL, which the send conn answers by resending
+// one packet per syscall and dropping GSO for the rest of the connection; the
+// 20 KiB batch buffer alone let hundreds of the short DATAGRAM packets of
+// UDP relay traffic into one send.
+replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261210132057-de711927e882
 
 // github.com/olicesx/utls is refraction-networking/utls v1.8.2 plus the port of
 // Go crypto/tls commit 0d1836382fd0, the change the standard-library overlay
@@ -253,4 +258,14 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // xtls-rprx-vision whenever the direct frame and the first raw record
 // reached the client in one TCP read, DoH upstreams over a REALITY node
 // among them.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261205041548-d85c6bd746f2
+// This pin keeps Vision's rawInput out of ReadBuffered until the
+// commandPaddingDirect handoff drains it: before that it is ciphertext, often
+// less than one record, so the write-batching copy loop held its batch back
+// for a read that waited on the socket. Vision WriteTo relays through a
+// buffer when either end is not a socket, where the unchecked assertions
+// panicked. The trojan and juicity stream packet conns report a failed
+// discard instead of the typed drop, which left the stream out of frame. The
+// anytls coalescer reports a failed self-flush from the write that crossed
+// its hard limit. The fork advances its quic-go requirement to the GSO
+// segment cap, the revision dae pins above.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261210135356-4c0fc7fb7a81

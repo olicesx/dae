@@ -301,6 +301,28 @@ func TestSniLearningSweepExpiresOwnerAndDeletesBothSlots(t *testing.T) {
 	}
 }
 
+// TestSniLearningSweepOfRetiredPlaneTouchesNeitherSlot moves the kernel to
+// the other slot, as a shared-BPF reload does, before the owner expires. The
+// successor plane's projections of the IP live there, and the retiree's own
+// slot was already cleared: the sweep must only age the tracker memory.
+func TestSniLearningSweepOfRetiredPlaneTouchesNeitherSlot(t *testing.T) {
+	s, fake, core := newTestSniLearning(t, false)
+	addr := testAddr(t, "2001:db8::b")
+	s.LearnSniffed(addr, "a.group.example", sniffing.SniffProtocolTLS)
+	s.processTask(<-s.queue)
+	_, putNBefore, _ := fake.snapshot()
+
+	core.publishActiveRoutingEpochSlotCache(1)
+	s.sweep(time.Now().Add(s.ttl + time.Second))
+
+	if _, putN, dels := fake.snapshot(); putN != putNBefore || len(dels) != 0 {
+		t.Fatalf("a retired plane must neither write nor delete in either slot, putN = %d (want %d), dels = %+v", putN, putNBefore, dels)
+	}
+	if got := s.Stats().ExpiredOwners; got != 1 {
+		t.Fatalf("the tracker must still expire the owner, expired owners = %d, want 1", got)
+	}
+}
+
 func TestSniLearningReSniffRefreshesTtl(t *testing.T) {
 	s, fake, _ := newTestSniLearning(t, false)
 	addr := testAddr(t, "2001:db8::9")

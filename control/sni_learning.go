@@ -406,6 +406,8 @@ func (s *sniLearning) projectAddr(addr [4]uint32, merged bpfDomainRouting, epoch
 // sniff-negative caches. Deletions run on both slots; updates only ever
 // target the current active slot, because writing into a retired slot could
 // resurrect an entry the epoch finalize path already cleared.
+// Both stop once the kernel routes through the other slot (verifySlotLocked):
+// a retired plane's deletions would hit the successor's live entries.
 func (s *sniLearning) sweep(now time.Time) {
 	if s == nil || !s.enabled {
 		return
@@ -455,7 +457,15 @@ func (s *sniLearning) sweep(now time.Time) {
 		active := s.core.routingEpochSlot.Load()
 		for slot := range uint32(routingEpochSlotCount) {
 			s.core.domainRoutingProjectionMu[slot].Lock()
-			if op.hasOwner && slot == active && s.policyEpoch == s.core.routingEpochPolicyEpoch.Load() {
+			if !s.verifySlotLocked(active, s.policyEpoch) {
+				// This plane no longer routes: the epoch finalize path cleared its
+				// slot, and the other one is the successor's, whose projections of
+				// these IPs must survive. The tracker memory is final either way.
+				s.core.domainRoutingProjectionMu[slot].Unlock()
+				s.log.Debugf("SNI learning: sweep stopped, the routing epoch slot moved on")
+				return
+			}
+			if op.hasOwner && slot == active {
 				merged := op.merged
 				if !s.allowTerminal {
 					s.matcher.gateTerminalDomainBits(&merged)

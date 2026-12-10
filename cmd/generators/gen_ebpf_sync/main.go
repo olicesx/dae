@@ -162,13 +162,13 @@ func writeHeader(path string, spec syncSpec) error {
 	}
 	b.WriteString("};\n\n")
 
-	b.WriteString("enum L4ProtoType {\n")
+	b.WriteString("enum __attribute__((packed)) L4ProtoType {\n")
 	for _, nv := range spec.L4Proto {
 		fmt.Fprintf(&b, "\tL4ProtoType_%s = %d,\n", nv.Name, nv.Value)
 	}
 	b.WriteString("};\n\n")
 
-	b.WriteString("enum IpVersionType {\n")
+	b.WriteString("enum __attribute__((packed)) IpVersionType {\n")
 	for _, nv := range spec.IpVersion {
 		fmt.Fprintf(&b, "\tIpVersionType_%s = %d,\n", nv.Name, nv.Value)
 	}

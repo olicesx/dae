@@ -103,17 +103,17 @@ func chunk(n int) blockingChunk { return blockingChunk{data: bytes.Repeat([]byte
 // policy of a busy direction: the stage read that fills up borrows the
 // full-size buffer, and reads that return without waiting keep it.
 func TestRelayCopyBlockingBorrowsFullBufferAfterFullStageRead(t *testing.T) {
-	src := &scriptedSrc{chunks: []blockingChunk{chunk(relayStageBufferSize), chunk(relayBlockingBufferSize), chunk(relayBlockingBufferSize)}}
+	src := &scriptedSrc{chunks: []blockingChunk{chunk(relayStageBufferSize), chunk(relayCopyBufferSize), chunk(relayCopyBufferSize)}}
 	useScriptedClock(t, src)
 	written, err := relayCopyStream(context.Background(), &fakeRelayDst{}, src, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := int64(relayStageBufferSize + 2*relayBlockingBufferSize)
+	want := int64(relayStageBufferSize + 2*relayCopyBufferSize)
 	if written != want {
 		t.Fatalf("written=%d want=%d", written, want)
 	}
-	wantLens := []int{relayStageBufferSize, relayBlockingBufferSize, relayBlockingBufferSize, relayBlockingBufferSize}
+	wantLens := []int{relayStageBufferSize, relayCopyBufferSize, relayCopyBufferSize, relayCopyBufferSize}
 	if !reflect.DeepEqual(src.readSizes(), wantLens) {
 		t.Fatalf("read buffer sizes=%v want=%v", src.readSizes(), wantLens)
 	}
@@ -123,7 +123,7 @@ func TestRelayCopyBlockingBorrowsFullBufferAfterFullStageRead(t *testing.T) {
 // waited for a quiet peer returns the full-size buffer: the next reads go
 // through the stage until one fills it up again.
 func TestRelayCopyBlockingParksOnStageAfterQuietWait(t *testing.T) {
-	quiet := chunk(relayBlockingBufferSize)
+	quiet := chunk(relayCopyBufferSize)
 	quiet.wait = relayStageIdle
 	src := &scriptedSrc{chunks: []blockingChunk{chunk(relayStageBufferSize), quiet, chunk(100)}}
 	useScriptedClock(t, src)
@@ -131,13 +131,13 @@ func TestRelayCopyBlockingParksOnStageAfterQuietWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := int64(relayStageBufferSize + relayBlockingBufferSize + 100)
+	want := int64(relayStageBufferSize + relayCopyBufferSize + 100)
 	if written != want {
 		t.Fatalf("written=%d want=%d", written, want)
 	}
 	// The quiet read still had the full-size buffer; the reads after it park
 	// on the stage, and the small record that follows never fills it.
-	wantLens := []int{relayStageBufferSize, relayBlockingBufferSize, relayStageBufferSize, relayStageBufferSize}
+	wantLens := []int{relayStageBufferSize, relayCopyBufferSize, relayStageBufferSize, relayStageBufferSize}
 	if !reflect.DeepEqual(src.readSizes(), wantLens) {
 		t.Fatalf("read buffer sizes=%v want=%v", src.readSizes(), wantLens)
 	}
@@ -169,14 +169,14 @@ func TestRelayCopyBlockingBulkCostsOneExtraRead(t *testing.T) {
 	const records = 100
 	src := &scriptedSrc{clock: time.Unix(0, 0)}
 	for range records {
-		src.chunks = append(src.chunks, chunk(relayBlockingBufferSize))
+		src.chunks = append(src.chunks, chunk(relayCopyBufferSize))
 	}
 	useScriptedClock(t, src)
 	written, err := relayCopyStream(context.Background(), &fakeRelayDst{}, src, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := int64(records) * relayBlockingBufferSize; written != want {
+	if want := int64(records) * relayCopyBufferSize; written != want {
 		t.Fatalf("written=%d want=%d", written, want)
 	}
 	// 1 stage read + records full-size reads (the first one takes the rest of
@@ -188,8 +188,8 @@ func TestRelayCopyBlockingBulkCostsOneExtraRead(t *testing.T) {
 		t.Fatalf("first read used buffer size %d, want the stage", src.readSizes()[0])
 	}
 	for i, size := range src.readSizes()[1:] {
-		if size != relayBlockingBufferSize {
-			t.Fatalf("read %d used buffer size %d, want %d", i+1, size, relayBlockingBufferSize)
+		if size != relayCopyBufferSize {
+			t.Fatalf("read %d used buffer size %d, want %d", i+1, size, relayCopyBufferSize)
 		}
 	}
 }
@@ -242,9 +242,9 @@ func TestRelayCopyBlockingIdleReleasesPooledBuffer(t *testing.T) {
 		other atomic.Bool
 	}
 	var got tracked
-	orig := relayBlockingBufferPool.New
-	relayBlockingBufferPool.New = func() any {
-		b := make([]byte, relayBlockingBufferSize)
+	orig := relayCopyBufferPool.New
+	relayCopyBufferPool.New = func() any {
+		b := make([]byte, relayCopyBufferSize)
 		if got.ref.Value() == nil && !got.other.Load() {
 			got.ref = weak.Make(&b[0])
 		} else {
@@ -252,9 +252,9 @@ func TestRelayCopyBlockingIdleReleasesPooledBuffer(t *testing.T) {
 		}
 		return &b
 	}
-	t.Cleanup(func() { relayBlockingBufferPool.New = orig })
+	t.Cleanup(func() { relayCopyBufferPool.New = orig })
 
-	quiet := chunk(relayBlockingBufferSize)
+	quiet := chunk(relayCopyBufferSize)
 	quiet.wait = relayStageIdle
 	src := &scriptedSrc{chunks: []blockingChunk{chunk(relayStageBufferSize), quiet}, gate: make(chan struct{})}
 	useScriptedClock(t, src)

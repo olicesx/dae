@@ -268,4 +268,13 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // anytls coalescer reports a failed self-flush from the write that crossed
 // its hard limit. The fork advances its quic-go requirement to the GSO
 // segment cap, the revision dae pins above.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261210135356-4c0fc7fb7a81
+// This pin makes ReadBuffered layer-local: a framing wrapper reports only
+// bytes its own next Read can return (its decrypted remainder or control
+// bytes), never bytes merely buffered below a partial next frame. Transparent
+// wrappers delegate only after the handshake or header they own has drained,
+// and report zero while a Read holds the state. A positive count therefore
+// means the next Read of the outermost ReadBufferer returns without waiting;
+// dae's gather/steady relay path can trust it, while a partial frame under
+// shadowsocks, shadowsocks_2022, vmess, or framing-phase Vision no longer
+// appears readable.
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261215105745-ba3050ec71ee

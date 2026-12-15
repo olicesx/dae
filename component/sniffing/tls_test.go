@@ -202,6 +202,44 @@ func TestSniffTlsStopsReassemblyAtNonHandshakeRecord(t *testing.T) {
 	}
 }
 
+// TestSniffTlsReassemblesAcrossEmptyHandshakeRecord exercises an empty
+// handshake record between two ClientHello fragments. RFC 8446 forbids
+// sending one, but a peer that does must not make the reassembly loop stall or
+// forget the fragments already parsed.
+func TestSniffTlsReassemblesAcrossEmptyHandshakeRecord(t *testing.T) {
+	payload := tlsFirstRecordPayload(t, tlsStreamWindowsOdinGame)
+	const want = "odin.game.daum.net"
+	sniffer := NewStreamSniffer(&segmentedConn{segments: [][]byte{
+		tlsTestRecord(payload[:40]),
+		tlsTestRecord(nil),
+		tlsTestRecord(payload[40:]),
+	}}, 2*time.Second)
+	defer func() { _ = sniffer.Close() }()
+	got, _, err := sniffer.SniffTcp()
+	if err != nil {
+		t.Fatalf("SniffTcp() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("SNI = %q, want %q", got, want)
+	}
+}
+
+// TestSniffTlsZeroLengthFirstRecordStaysNotApplicable pins the legacy verdict
+// for a leading empty handshake record: it is not a ClientHello prefix, and
+// RFC 8446 does not allow zero-length Handshake fragments, so the parser must
+// not treat the following bytes as a continuation.
+func TestSniffTlsZeroLengthFirstRecordStaysNotApplicable(t *testing.T) {
+	payload := tlsFirstRecordPayload(t, tlsStreamWindowsOdinGame)
+	sniffer := NewStreamSniffer(&segmentedConn{segments: [][]byte{
+		tlsTestRecord(nil),
+		tlsTestRecord(payload),
+	}}, 2*time.Second)
+	defer func() { _ = sniffer.Close() }()
+	if _, _, err := sniffer.SniffTcp(); !errors.Is(err, ErrNotApplicable) {
+		t.Fatalf("SniffTcp() error = %v, want ErrNotApplicable", err)
+	}
+}
+
 // TestPacketSniffTlsKeepsIncompleteHandshakeNotApplicable: a packet cannot
 // grow, so a complete record holding only part of a ClientHello keeps the old
 // not-applicable verdict rather than asking for more.

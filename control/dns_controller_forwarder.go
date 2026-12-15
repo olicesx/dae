@@ -491,7 +491,13 @@ func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.
 	key := newDnsForwarderKey(upstream, dialArg)
 	attempt, err := health.admit(dnsUpstreamHealthKey(upstream, key), time.Now())
 	if err != nil {
-		return nil, nil, err
+		if !errors.Is(err, errDnsUpstreamHealthFull) {
+			return nil, nil, err
+		}
+		// Capacity is held entirely by in-flight exchanges. Health tracking is
+		// best-effort bookkeeping; the query still forwards without it rather
+		// than failing because a diagnostic table is saturated.
+		attempt = dnsUpstreamAttempt{}
 	}
 	outcome := dnsUpstreamUnobserved
 	defer func() { health.finish(attempt, outcome, time.Now(), c.log) }()

@@ -29,6 +29,12 @@ const (
 // recovery query in flight. No exchange was attempted.
 var ErrDnsUpstreamBreakerOpen = errors.New("dns upstream breaker open")
 
+// errDnsUpstreamHealthFull means every retained slot is held by an in-flight
+// exchange and no idle entry could be evicted to make room. The caller may
+// still forward the query, but it must not mistake the zero attempt for a
+// tracked one.
+var errDnsUpstreamHealthFull = errors.New("dns upstream health registry full")
+
 type dnsUpstreamSource struct {
 	key        dnsForwarderKey
 	generation *byte
@@ -87,7 +93,10 @@ const (
 )
 
 func dnsUpstreamCooldown(failures int) time.Duration {
-	return min(dnsUpstreamCooldownBase<<min(failures-dnsUpstreamBreakerThreshold, 4), dnsUpstreamCooldownMax)
+	// Clamp below the threshold: a negative shift would panic, and callers
+	// outside finish's threshold branch must observe the base cooldown.
+	backoff := max(failures-dnsUpstreamBreakerThreshold, 0)
+	return min(dnsUpstreamCooldownBase<<min(backoff, 4), dnsUpstreamCooldownMax)
 }
 
 func (r *dnsUpstreamHealthRegistry) admit(key dnsForwarderKey, now time.Time) (dnsUpstreamAttempt, error) {
@@ -98,8 +107,8 @@ func (r *dnsUpstreamHealthRegistry) admit(key dnsForwarderKey, now time.Time) (d
 	defer r.mu.Unlock()
 	state := r.paths[key]
 	if state == nil {
-		if len(r.paths) >= maxDnsUpstreamHealthEntries {
-			return dnsUpstreamAttempt{}, nil
+		if len(r.paths) >= maxDnsUpstreamHealthEntries && !r.evictOneIdleLocked(now) {
+			return dnsUpstreamAttempt{}, errDnsUpstreamHealthFull
 		}
 		state = &dnsUpstreamHealth{source: dnsUpstreamSource{key: key, generation: r.generation}}
 		r.paths[key] = state
@@ -112,6 +121,35 @@ func (r *dnsUpstreamHealthRegistry) admit(key dnsForwarderKey, now time.Time) (d
 	state.inFlight++
 	state.lastActivity = now
 	return dnsUpstreamAttempt{state: state, epoch: state.epoch, probe: probe}, nil
+}
+
+// evictOneIdleLocked bounds the retained path table at capacity by dropping
+// one entry that has no exchange in flight. Prefer an entry whose breaker
+// cooldown has already elapsed, then the least recently active: both are the
+// stalest state to lose and neither is gating a retry. In-flight exchanges
+// keep their entries so their outcomes still land on the state they admitted.
+func (r *dnsUpstreamHealthRegistry) evictOneIdleLocked(now time.Time) bool {
+	var (
+		victimKey  dnsForwarderKey
+		victim     *dnsUpstreamHealth
+		victimCold bool
+	)
+	for key, state := range r.paths {
+		if state.inFlight != 0 {
+			continue
+		}
+		cold := !now.Before(state.retryAt)
+		if victim == nil ||
+			(cold && !victimCold) ||
+			(cold == victimCold && state.lastActivity.Before(victim.lastActivity)) {
+			victimKey, victim, victimCold = key, state, cold
+		}
+	}
+	if victim == nil {
+		return false
+	}
+	delete(r.paths, victimKey)
+	return true
 }
 
 func (r *dnsUpstreamHealthRegistry) finish(attempt dnsUpstreamAttempt, outcome dnsUpstreamOutcome, now time.Time, log *logrus.Logger) {

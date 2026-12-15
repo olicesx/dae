@@ -335,7 +335,10 @@ func (ue *UdpEndpoint) startReadLoop() {
 				buf = pool.GetFullCap(readSize)
 			}
 		case <-senderStop:
-			recycleUdpEndpointReply(queued, false)
+			// A transferred reply aliases buf, which the deferred
+			// putUdpEndpointReplyData still owns; a copied reply owns
+			// its buffer alone and must be released here.
+			recycleUdpEndpointReply(queued, !transferred)
 			return
 		}
 	}

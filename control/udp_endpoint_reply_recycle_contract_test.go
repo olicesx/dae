@@ -72,8 +72,10 @@ func TestSenderStopRecycleDoesNotDoubleRelease(t *testing.T) {
 }
 
 // TestSenderStopRecycleCallSiteContract is the source contract for P3-10: the
-// parameter name must say what it means, and the senderStop branch must keep
-// passing false while the read loop's defer keeps releasing the buffer.
+// parameter name must say what it means, and the senderStop branch must tie
+// the release to ownership (!transferred: a copied reply is released, a
+// transferred one still aliases the read buffer) while the read loop's defer
+// keeps releasing that buffer.
 func TestSenderStopRecycleCallSiteContract(t *testing.T) {
 	replySrc, err := os.ReadFile("udp_endpoint_reply.go")
 	if err != nil {
@@ -96,8 +98,8 @@ func TestSenderStopRecycleCallSiteContract(t *testing.T) {
 	if end := strings.Index(branch, "}\n"); end > 0 {
 		branch = branch[:end]
 	}
-	if !strings.Contains(branch, "recycleUdpEndpointReply(queued, false)") {
-		t.Fatalf("senderStop branch must not release the payload it does not own:\n%s", branch)
+	if !strings.Contains(branch, "recycleUdpEndpointReply(queued, !transferred)") {
+		t.Fatalf("senderStop branch must release exactly the payloads it owns (copied replies), never the transferred one:\n%s", branch)
 	}
 	if !strings.Contains(watcher, "putUdpEndpointReplyData(buf)") {
 		t.Fatal("the read loop's deferred buffer release is gone; the senderStop branch would now leak")

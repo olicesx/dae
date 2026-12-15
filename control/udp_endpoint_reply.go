@@ -328,14 +328,17 @@ func takeUdpEndpointReply(data pool.PB, from netip.AddrPort) *udpEndpointReply {
 //   - true: this call owns the buffer and returns it to the pool.
 //   - false: somebody else still owns it, so nothing is released here.
 //
-// The false case is NOT a leak and must not be "fixed" to true: the senderStop
-// branch of startReadLoop hands the reply back while the read loop's own defer
-// (putUdpEndpointReplyData(buf)) is still the single owner of that same
-// underlying array - buf is not replaced before the early return. Releasing
-// here as well would Put the same array twice, and pool.Put buckets by cap
-// without being idempotent, so the array would then be handed out to two
-// consumers at once (silent aliasing/corruption). The exactly-once accounting
-// is locked by TestSenderStopRecycleDoesNotDoubleRelease and by
+// The senderStop branch of startReadLoop passes !transferred, and that
+// distinction must not be collapsed to a constant: a reply that took over the
+// read buffer (transferred) aliases the array the read loop's own defer
+// (putUdpEndpointReplyData(buf)) still owns, because buf is not replaced
+// before the early return. Releasing it here as well would Put the same array
+// twice, and pool.Put buckets by cap without being idempotent, so the array
+// would then be handed out to two consumers at once (silent aliasing and
+// corruption). A reply whose payload was copied out of the grown buffer
+// (!transferred) is owned by nothing else and is leaked unless it is released
+// here. The exactly-once accounting is locked by
+// TestSenderStopRecycleDoesNotDoubleRelease and by
 // udp_endpoint_receiver_lifecycle_test.go.
 func recycleUdpEndpointReply(reply *udpEndpointReply, releaseDataWhenNoOwner bool) {
 	if reply == nil {

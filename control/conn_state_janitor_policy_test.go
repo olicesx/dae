@@ -17,6 +17,10 @@ import (
 // LastSeenNs unstamped. The thresholds come from the production values, so
 // the tests fail if a backstop or a branch changes meaning.
 func tcpBackstopEntry(nowNano int64, age time.Duration, state uint8, hasRouting bool, outbound consts.OutboundIndex) bpfConnState {
+	return tcpBackstopEntryMark(nowNano, age, state, hasRouting, outbound, 0)
+}
+
+func tcpBackstopEntryMark(nowNano int64, age time.Duration, state uint8, hasRouting bool, outbound consts.OutboundIndex, mark uint32) bpfConnState {
 	value := bpfConnState{State: state}
 	if age >= 0 {
 		value.LastSeenNs = uint64(nowNano - int64(age))
@@ -25,6 +29,7 @@ func tcpBackstopEntry(nowNano int64, age time.Duration, state uint8, hasRouting 
 		value.Meta.Data.HasRouting = 1
 	}
 	value.Meta.Data.Outbound = uint8(outbound)
+	value.Meta.Data.Mark = mark
 	return value
 }
 
@@ -53,8 +58,16 @@ func TestTCPConnStateExpired(t *testing.T) {
 		{"blocked past its backstop", tcpBackstopEntry(nowNano, backstops.blocked+sec, active, true, consts.OutboundBlock), true},
 		{"forwarded unpinned inside its backstop", tcpBackstopEntry(nowNano, backstops.unpinned-sec, active, true, forwarded), false},
 		{"forwarded unpinned past its backstop", tcpBackstopEntry(nowNano, backstops.unpinned+sec, active, true, forwarded), true},
-		{"direct past the unpinned backstop", tcpBackstopEntry(nowNano, backstops.unpinned+sec, active, true, consts.OutboundDirect), false},
-		{"direct idle for a day", tcpBackstopEntry(nowNano, 24*time.Hour, active, true, consts.OutboundDirect), false},
+		// ROUTED DIRECT with mark 0 is behavior-neutral when missing: the
+		// kernel's stateless fallback passes it, so it follows the unpinned
+		// backstop.
+		{"direct without mark inside unpinned", tcpBackstopEntryMark(nowNano, backstops.unpinned-sec, active, true, consts.OutboundDirect, 0), false},
+		{"direct without mark past unpinned", tcpBackstopEntryMark(nowNano, backstops.unpinned+sec, active, true, consts.OutboundDirect, 0), true},
+		// ROUTED DIRECT with a non-zero mark stays until its long idle backstop.
+		{"direct marked past unpinned", tcpBackstopEntryMark(nowNano, backstops.unpinned+sec, active, true, consts.OutboundDirect, 0x80), false},
+		{"direct marked inside direct backstop", tcpBackstopEntryMark(nowNano, backstops.direct-sec, active, true, consts.OutboundDirect, 0x80), false},
+		{"direct marked past direct backstop", tcpBackstopEntryMark(nowNano, backstops.direct+sec, active, true, consts.OutboundDirect, 0x80), true},
+		{"direct marked idle for a day", tcpBackstopEntryMark(nowNano, 24*time.Hour, active, true, consts.OutboundDirect, 0x80), false},
 		{"never stamped", tcpBackstopEntry(nowNano, -1, active, true, forwarded), true},
 	}
 	for _, tc := range cases {
@@ -73,6 +86,7 @@ func TestTCPConnStateBackstopsHalveUnderPressure(t *testing.T) {
 		"routingless": {steady.routingless, pressure.routingless},
 		"blocked":     {steady.blocked, pressure.blocked},
 		"unpinned":    {steady.unpinned, pressure.unpinned},
+		"direct":      {steady.direct, pressure.direct},
 	} {
 		if pair[1] != pair[0]/2 {
 			t.Errorf("%s backstop under pressure = %v, want half of %v", name, pair[1], pair[0])
@@ -109,9 +123,10 @@ func TestConnStateStale(t *testing.T) {
 	}
 }
 
-// TestTCPConnStateStale pins the one exemption of reload stale retirement:
-// a routed DIRECT verdict keeps its entry, because the kernel stamps the
-// cached mark on every established packet of that flow and nothing else can.
+// TestTCPConnStateStale pins the one exemption of reload stale retirement: a
+// routed DIRECT verdict with a non-zero mark keeps its entry, because the
+// kernel stamps the cached mark on every established packet of that flow and
+// nothing else can. Mark 0 has a safe stateless fallback and is not exempt.
 func TestTCPConnStateStale(t *testing.T) {
 	const nowNano = int64(1) << 50
 	forwarded := consts.OutboundUserDefinedMin
@@ -127,8 +142,9 @@ func TestTCPConnStateStale(t *testing.T) {
 		{"forwarded refreshed after the reload", tcpBackstopEntry(nowNano, 0, 0, true, forwarded), reloadBeforeNs, false},
 		{"forwarded stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, true, forwarded), reloadBeforeNs, true},
 		{"blocked stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, true, consts.OutboundBlock), reloadBeforeNs, true},
-		{"direct refreshed after the reload", tcpBackstopEntry(nowNano, 0, 0, true, consts.OutboundDirect), reloadBeforeNs, false},
-		{"direct stale since the reload keeps its mark", tcpBackstopEntry(nowNano, time.Hour, 0, true, consts.OutboundDirect), reloadBeforeNs, false},
+		{"direct marked refreshed after the reload", tcpBackstopEntryMark(nowNano, 0, 0, true, consts.OutboundDirect, 0x80), reloadBeforeNs, false},
+		{"direct marked stale since the reload keeps its mark", tcpBackstopEntryMark(nowNano, time.Hour, 0, true, consts.OutboundDirect, 0x80), reloadBeforeNs, false},
+		{"direct without mark stale since the reload", tcpBackstopEntryMark(nowNano, time.Hour, 0, true, consts.OutboundDirect, 0), reloadBeforeNs, true},
 		{"routing-less entry stale since the reload", tcpBackstopEntry(nowNano, time.Hour, 0, false, consts.OutboundDirect), reloadBeforeNs, true},
 	}
 	for _, tc := range cases {

@@ -87,11 +87,14 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	routinglessBackstop := tcpConnStateRoutinglessBackstop.Nanoseconds()
 	blockedBackstop := tcpConnStateBlockedBackstop.Nanoseconds()
 	unpinnedBackstop := tcpConnStateUnpinnedBackstop.Nanoseconds()
+	directBackstop := tcpConnStateDirectBackstop.Nanoseconds()
 	sec := time.Second.Nanoseconds()
 
 	// A BLOCK verdict, and a forwarded verdict that no flow pins, are released
-	// by nothing but the janitor. DIRECT is never handed to userspace and must
-	// not age out.
+	// by nothing but the janitor. DIRECT with mark 0 has a behavior-neutral
+	// stateless fallback and follows the unpinned backstop; DIRECT with a
+	// non-zero mark is served from its entry alone and gets the long direct
+	// backstop.
 	blocked := state(uint64(now-blockedBackstop-sec), 0, 1)
 	blocked.Meta.Data.Outbound = uint8(consts.OutboundBlock)
 	blockedFresh := blocked
@@ -100,9 +103,15 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	forwardedOld.Meta.Data.Outbound = 2
 	forwardedFresh := forwardedOld
 	forwardedFresh.LastSeenNs = uint64(now - sec)
+	directNoMarkOld := forwardedOld
+	directNoMarkOld.Meta.Data.Outbound = uint8(consts.OutboundDirect)
 	directOld := forwardedOld
 	directOld.Meta.Data.Outbound = uint8(consts.OutboundDirect)
 	directOld.Meta.Data.Mark = 0x80
+	directMarkExpired := directOld
+	directMarkExpired.LastSeenNs = uint64(now - directBackstop - sec)
+	directMarkFresh := directOld
+	directMarkFresh.LastSeenNs = uint64(now - sec)
 
 	// A live flow is the pin, not an age: the entry below is past the
 	// unpinned backstop and past the stale marker further down, and must
@@ -131,12 +140,19 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 		{"tcp closing expired", tcpKey(2003, 443, 7), state(uint64(now-closingTimeout-sec), 1, 1), false},
 		{"tcp routingless fresh", tcpKey(2004, 443, 8), state(uint64(now-sec), 0, 0), true},
 		{"tcp routingless expired", tcpKey(2005, 443, 9), state(uint64(now-routinglessBackstop-sec), 0, 0), false},
-		{"tcp zero last-seen", tcpKey(2006, 443, 10), state(0, 0, 1), true},
+		// Zero LastSeenNs reads as infinitely old under every age rule. The
+		// kernel stamps every entry it creates, so this only guards the age
+		// arithmetic; a direct entry without a mark follows the unpinned rule
+		// and is reclaimed like any other unpinned entry.
+		{"tcp zero last-seen direct without mark", tcpKey(2006, 443, 10), state(0, 0, 1), false},
 		{"tcp blocked fresh", tcpKey(2007, 443, 11), blockedFresh, true},
 		{"tcp blocked expired", tcpKey(2008, 443, 12), blocked, false},
 		{"tcp forwarded fresh", tcpKey(2009, 443, 13), forwardedFresh, true},
 		{"tcp forwarded unpinned expired", tcpKey(2010, 443, 14), forwardedOld, false},
-		{"tcp direct old survives", tcpKey(2011, 443, 15), directOld, true},
+		{"tcp direct without mark expired", tcpKey(2013, 443, 16), directNoMarkOld, false},
+		{"tcp direct marked still inside backstop", tcpKey(2011, 443, 15), directOld, true},
+		{"tcp direct marked expired", tcpKey(2014, 443, 17), directMarkExpired, false},
+		{"tcp direct marked fresh", tcpKey(2015, 443, 18), directMarkFresh, true},
 		{"tcp forwarded expired but pinned", pinnedKey, forwardedOld, true},
 	}
 	for _, e := range entries {
@@ -175,9 +191,10 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 		t.Errorf("a pinned entry must survive the stale marker too: %v", err)
 	}
 
-	// A DIRECT flow is served from its entry alone: without it the kernel
-	// passes established packets on without the cached mark. This entry is
-	// older than the marker and must survive anyway.
+	// A routed DIRECT(mark) flow is served from its entry alone: without it
+	// the kernel's established-packet fallback cannot restore the cached
+	// mark. This entry is older than the marker and inside its direct backstop,
+	// so it must survive anyway.
 	var directState bpfConnState
 	directKey := tcpKey(2011, 443, 15)
 	if err := m.Lookup(directKey, &directState); err != nil {

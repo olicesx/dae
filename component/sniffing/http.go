@@ -25,6 +25,21 @@ var httpMethods = [][]byte{
 	[]byte("UNLOCK"), []byte("PROPFIND"), []byte("CONNECT"), []byte("TRACE"),
 }
 
+// HTTPMethodPrefixes returns each recognized HTTP method followed by one
+// space, one slice per method. Callers that gate a sniff on a request-line
+// prefix use it so the method list has a single source of truth in this
+// package.
+func HTTPMethodPrefixes() [][]byte {
+	prefixes := make([][]byte, len(httpMethods))
+	for i, method := range httpMethods {
+		prefix := make([]byte, len(method)+1)
+		copy(prefix, method)
+		prefix[len(method)] = ' '
+		prefixes[i] = prefix
+	}
+	return prefixes
+}
+
 // isValidHttpMethod reports whether method is a recognized HTTP method,
 // comparing bytes directly to avoid a string conversion.
 func isValidHttpMethod(method []byte) bool {

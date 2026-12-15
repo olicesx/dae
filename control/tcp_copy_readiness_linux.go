@@ -47,9 +47,18 @@ func relayReadinessOf(src any) *relayReadiness {
 		if s == nil {
 			return nil
 		}
-		// Once the relay has taken the sniffed prefix, ConnSniffer reads
-		// pass through to the conn it wraps.
-		return relayReadinessOf(s.Conn)
+		inner := relayReadinessOf(s.Conn)
+		if inner == nil {
+			return nil
+		}
+		// ConnSniffer reads may still be served from sniff-buffered bytes or
+		// a pending sniff-phase error before they pass through to the wrapped
+		// socket. Count that state as pending and only delegate the wait to
+		// the socket once the sniffer reports direct pass-through.
+		return &relayReadiness{
+			pending: func() bool { return !s.RelayPassThrough() || inner.pending() },
+			wait:    inner.wait,
+		}
 	case *bufioConn:
 		return bufioRelayReadiness(s)
 	default:

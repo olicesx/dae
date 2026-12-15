@@ -21,6 +21,11 @@ import (
 // every read into a full frame plus a one-byte tail frame. The fork's
 // TestRelayBufferAlignment locks the property on its side; if the pin
 // advances and that test breaks the build, retune this constant too.
+//
+// This is also the full-size burst buffer of a blocking relay direction (see
+// relayBurstReader): anytls frames and QUIC stream reads can exceed 16 KiB,
+// so the burst reads the same size as the readiness and gather paths. An
+// idle blocking direction pins only relayStageBufferSize.
 const relayCopyBufferSize = 32 << 10
 
 var relayCopyBufferPool = sync.Pool{
@@ -30,33 +35,18 @@ var relayCopyBufferPool = sync.Pool{
 	},
 }
 
-// relayBlockingBufferSize is the read buffer of a relay direction that has to
-// block in Read, that is a source without a readiness (see relayReadinessFor).
-// Such a source returns one decryption unit per Read whatever the buffer
-// size: a TLS record, a VMess chunk or a Shadowsocks chunk is at most 16 KiB.
-// Half of relayCopyBufferSize therefore reads the same number of times while
-// halving what an idle direction pins. The readiness and gather paths keep
-// relayCopyBufferSize, which must stay a multiple of the anytls frame payload.
-const relayBlockingBufferSize = 16 << 10
-
-// A blocking direction parks on a relayStageBufferSize stage while its peer
-// is quiet. relayStageIdle is how long a read must have waited for the peer
-// to count as quiet: after such a wait the direction returns the full-size
-// buffer and reads into the stage again, and the first stage read that fills
-// up borrows the full-size buffer back for the rest of the burst. One extra
-// read per quiet wake-up is the whole cost; a bulk transfer never pays it,
-// because its reads return without waiting.
+// A blocking direction (a source without a readiness, see
+// relayReadinessFor) parks on a relayStageBufferSize stage while its peer is
+// quiet. relayStageIdle is how long a read must have waited for the peer to
+// count as quiet: after such a wait the direction returns to the stage, and
+// the first stage read that fills up borrows relayCopyBufferSize from
+// relayCopyBufferPool for the rest of the burst. One extra read per quiet
+// wake-up is the whole cost; a bulk transfer never pays it, because its reads
+// return without waiting.
 const (
 	relayStageBufferSize = 4 << 10
 	relayStageIdle       = 200 * time.Millisecond
 )
-
-var relayBlockingBufferPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, relayBlockingBufferSize)
-		return &b
-	},
-}
 
 // relayNow is the clock of relayBurstReader; tests replace it.
 var relayNow = time.Now
@@ -64,9 +54,10 @@ var relayNow = time.Now
 // relayBurstReader is the read-buffer policy of a source without a
 // readiness, shared by relayCopyBlocking and the steady gather. The read
 // that may block in Read (the first of a burst) uses the stage; a stage read
-// that fills up borrows the full-size buffer for the rest of the burst, and
-// a full-size read that had to wait for the peer returns that buffer before
-// the next read, once the data it delivered has been written.
+// that fills up borrows the full-size relayCopyBufferSize buffer for the rest
+// of the burst, and a full-size read that had to wait for the peer returns
+// that buffer before the next read, once the data it delivered has been
+// written.
 type relayBurstReader struct {
 	src     io.Reader
 	stage   []byte
@@ -87,7 +78,7 @@ func (r *relayBurstReader) read() (buf []byte, nr int, err error) {
 	if r.fullPtr == nil {
 		nr, err = r.src.Read(r.stage)
 		if nr == len(r.stage) && err == nil {
-			r.fullPtr = relayBlockingBufferPool.Get().(*[]byte)
+			r.fullPtr = relayCopyBufferPool.Get().(*[]byte)
 		}
 		return r.stage, nr, err
 	}
@@ -102,7 +93,7 @@ func (r *relayBurstReader) read() (buf []byte, nr int, err error) {
 func (r *relayBurstReader) release() {
 	r.parked = false
 	if r.fullPtr != nil {
-		relayBlockingBufferPool.Put(r.fullPtr)
+		relayCopyBufferPool.Put(r.fullPtr)
 		r.fullPtr = nil
 	}
 }
@@ -207,7 +198,7 @@ func relayCopyStream(ctx context.Context, dst io.Writer, src io.Reader, ready *r
 
 // relayCopyBlocking copies src into dst with one Write per Read until EOF or
 // a terminal error, reading through relayBurstReader so an idle direction
-// pins relayStageBufferSize rather than a full read buffer. record and
+// pins relayStageBufferSize rather than relayCopyBufferSize. record and
 // onActive must be non-nil.
 func relayCopyBlocking(ctx context.Context, dst io.Writer, src io.Reader, record func(int64), onActive func(int64)) (written int64, err error) {
 	reader := newRelayBurstReader(src)

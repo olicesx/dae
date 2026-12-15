@@ -1115,20 +1115,20 @@ func TestRelaySteadyGatherWrappedSourceParksOnStage(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no parked read")
 	}
-	src.queue(rec(relayStageBufferSize, 'a'), rec(relayBlockingBufferSize, 'b'), rec(100, 'c'))
+	src.queue(rec(relayStageBufferSize, 'a'), rec(relayCopyBufferSize, 'b'), rec(100, 'c'))
 	src.markEOF()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	want := relayStageBufferSize + relayBlockingBufferSize + 100
+	want := relayStageBufferSize + relayCopyBufferSize + 100
 	if dst.data.Len() != want || len(dst.writes) != 3 {
 		t.Fatalf("written=%d in %d writes, want %d in 3", dst.data.Len(), len(dst.writes), want)
 	}
 	for i := range 3 {
 		select {
 		case size := <-src.sizes:
-			if size != relayBlockingBufferSize {
-				t.Fatalf("read %d buffer = %d, want %d", i+2, size, relayBlockingBufferSize)
+			if size != relayCopyBufferSize {
+				t.Fatalf("read %d buffer = %d, want %d", i+2, size, relayCopyBufferSize)
 			}
 		default:
 			t.Fatalf("read %d missing", i+2)

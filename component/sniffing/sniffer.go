@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/daeuniverse/dae/component/sniffing/internal/quicutils"
@@ -48,7 +49,14 @@ type Sniffer struct {
 	// dataReadyOnce guarantees a single close of dataReady across all
 	// producers (async reader, AppendData, Sniff, Close).
 	dataReadyOnce sync.Once
-	dataError     error
+	// dataError is a terminal read error from the underlying stream captured
+	// while sniffing. Sniff-window deadlines are never stored here, so they
+	// cannot replay into the relay phase.
+	dataError error
+	// relayPhase is set once SniffTcp returns and the stream is handed over
+	// to relay. It is atomic so a readiness probe can observe it while a
+	// sniff still holds readMu.
+	relayPhase atomic.Bool
 
 	// Common
 	sniffed      string
@@ -89,6 +97,7 @@ func (s *Sniffer) reset(stream bool, r io.Reader, conn net.Conn, data []byte, ti
 	s.dataReady = make(chan struct{})
 	s.dataReadyOnce = sync.Once{}
 	s.dataError = nil
+	s.relayPhase.Store(false)
 	s.sniffed = ""
 	s.buf = pool.GetBuffer()
 	s.ctxOnce = sync.Once{}
@@ -207,12 +216,14 @@ func (s *Sniffer) readStreamOnceWithReadDeadline() error {
 		return nil
 	}
 	s.closeDataReady()
-	s.dataError = err
-
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
-		// Keep behavior consistent with context timeout path in the legacy async read.
+		// This timeout belongs to the sniff window's deadline, not to the
+		// stream. Do not store it in dataError: the relay phase must not
+		// replay a deadline that only bounded sniffing. Keep behavior
+		// consistent with the context timeout path in the legacy async read.
 		return fmt.Errorf("%w: %w", ErrNotApplicable, context.DeadlineExceeded)
 	}
+	s.dataError = err
 	return err
 }
 
@@ -236,7 +247,9 @@ func (s *Sniffer) readStreamOnceAsync() error {
 
 	select {
 	case <-ctx.Done():
-		s.dataError = ctx.Err()
+		// The sniff context deadline fired, not a stream read: leave
+		// dataError untouched (readStreamOnce cleared it) so the relay phase
+		// does not replay this timeout after sniffing ends.
 		// The reader is still blocked on r and will outlive this call; mark it
 		// so Close drops the struct instead of recycling it (the reader holds
 		// a reference to the pooled bytes.Buffer).
@@ -254,18 +267,26 @@ func (s *Sniffer) readStreamOnceAsync() error {
 		}
 		return fmt.Errorf("%w: %w", ErrNotApplicable, context.DeadlineExceeded)
 	case rr := <-ch:
-		if rr.err != nil {
-			s.dataError = rr.err
-		}
 		s.closeDataReady()
-		if s.dataError != nil {
-			return s.dataError
+		if rr.err == nil {
+			return nil
 		}
+		if netErr, ok := errors.AsType[net.Error](rr.err); ok && netErr.Timeout() {
+			// A read timeout reported by the reader during sniffing is not a
+			// terminal stream error either: the sniff window owns it, and the
+			// relay must be able to pass through once sniffing ends.
+			return rr.err
+		}
+		s.dataError = rr.err
+		return rr.err
 	}
-	return nil
 }
 
 func (s *Sniffer) SniffTcp() (d string, proto SniffProtocol, err error) {
+	// SniffTcp returning hands the stream to relay: the relay phase starts
+	// with the return, including sniff-error paths that the caller continues
+	// to relay on.
+	defer s.relayPhase.Store(true)
 	if s.sniffed != "" {
 		return s.sniffed, s.sniffedProto, nil
 	}
@@ -425,6 +446,23 @@ func (s *Sniffer) CompactPacketState() {
 	}
 }
 
+// RelayPassThrough reports whether reads through the sniffer now pass
+// directly to the underlying stream: sniffing has ended, sniff-buffered bytes
+// are drained, and no terminal underlying read error is pending. Until then a
+// relay must keep reading through the sniffer instead of parking on the
+// wrapped socket's readiness.
+func (s *Sniffer) RelayPassThrough() bool {
+	if s == nil || !s.relayPhase.Load() {
+		return false
+	}
+	s.readMu.RLock()
+	defer s.readMu.RUnlock()
+	// A lingering async reader (only on the no-deadline path) may still
+	// deliver into the buffer or outlive Close; keep the direction pending
+	// until that state is resolved rather than parking on the socket.
+	return s.buf != nil && s.buf.Len() == 0 && s.dataError == nil && !s.readerLingering
+}
+
 func (s *Sniffer) Read(p []byte) (n int, err error) {
 	<-s.dataReady
 
@@ -438,6 +476,24 @@ func (s *Sniffer) Read(p []byte) (n int, err error) {
 		// and nils s.buf before we get here. Reading a nil buffer would
 		// panic in (*bytes.Buffer).Len (nil pointer dereference).
 		return 0, net.ErrClosed
+	}
+
+	if s.relayPhase.Load() {
+		// Relay phase: buffered sniff bytes are returned exactly once, with
+		// no sniff-phase error attached; after that reads pass through to the
+		// stream. Sniff deadlines are never stored in dataError, so a timeout
+		// that ended sniffing cannot poison the relay. A genuine underlying
+		// terminal read error still surfaces after the buffered bytes.
+		if s.buf.Len() > 0 {
+			return s.buf.Read(p)
+		}
+		if s.dataError != nil {
+			return 0, s.dataError
+		}
+		if !s.stream {
+			return 0, io.EOF
+		}
+		return s.r.Read(p)
 	}
 
 	if s.dataError != nil {

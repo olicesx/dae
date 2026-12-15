@@ -138,8 +138,9 @@ func TestDomainRoutingTrackerFailedDeleteRestoresEntries(t *testing.T) {
 }
 
 // TestDomainRoutingTrackerReportsFailedRestore covers a kernel that rejects
-// the restore as well: the error must still classify the sync failure and say
-// that the kernel now lacks the routes the tracker keeps.
+// the restore as well: the error must say that the kernel now lacks routes the
+// tracker keeps, and must not classify as a benign map-full update because the
+// caller would swallow that and mark the cache route as projected.
 func TestDomainRoutingTrackerReportsFailedRestore(t *testing.T) {
 	kernel := &recordedDomainRoutingKernel{entries: map[bpfRoutingEpochIp]bpfDomainRouting{}, failEveryUpdate: true}
 	kernel.install(t)
@@ -150,8 +151,14 @@ func TestDomainRoutingTrackerReportsFailedRestore(t *testing.T) {
 
 	kernel.updateErr = syscall.ENOSPC
 	err := tracker.syncOwnerForSlot(&ebpf.Map{}, 0, owner, routingSnapshot(bitmap, routingIPY, routingIPZ))
-	if !stderrors.Is(err, ErrBpfMapFull) {
-		t.Fatalf("a rejected write must report a full map, got %v", err)
+	if err == nil {
+		t.Fatal("a failed restore must surface an error")
+	}
+	if stderrors.Is(err, ErrBpfMapFull) {
+		t.Fatalf("a failed restore must not remain classifiable as a map-full degradation, got %v", err)
+	}
+	if !stderrors.Is(err, errDomainRoutingRestoreFailed) {
+		t.Fatalf("a failed restore must be distinguishable, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "restoring the retired entries failed") {
 		t.Errorf("the error must report the lost restore, got %v", err)

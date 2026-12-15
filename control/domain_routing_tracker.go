@@ -21,6 +21,13 @@ import (
 // papered over by LRU eviction.
 var ErrBpfMapFull = stderrors.New("bpf map is full")
 
+// errDomainRoutingRestoreFailed marks a sync whose retired kernel entries could
+// not be restored. It deliberately hides the original and restore error
+// classification: callers may treat a map-full update as a benign capacity
+// degradation, but after a failed restore the kernel lacks routes the tracker
+// still believes are present, which must never be swallowed that way.
+var errDomainRoutingRestoreFailed = stderrors.New("domain routing restore failed")
+
 func isBpfMapFullError(err error) bool {
 	return stderrors.Is(err, syscall.E2BIG) || stderrors.Is(err, syscall.ENOSPC)
 }
@@ -180,7 +187,10 @@ var (
 // the tracker stay in step. A failed update needs no undo: its keys differ
 // from the tracker, so the next sync writes them again. The sync error is
 // returned as is unless the restore fails too, in which case the tracker is
-// the only record of those routes and the error says so.
+// the only record of those routes and the error says so. Such a restore
+// failure is classified as errDomainRoutingRestoreFailed instead of the
+// original sync error so a map-full caller cannot mistake it for a benign
+// capacity degradation.
 func (t *domainRoutingTracker) undoRetiredForSlot(m *ebpf.Map, keys []bpfRoutingEpochIp, err error) error {
 	if len(keys) == 0 {
 		return err
@@ -192,7 +202,7 @@ func (t *domainRoutingTracker) undoRetiredForSlot(m *ebpf.Map, keys []bpfRouting
 	if _, restoreErr := domainRoutingBatchUpdate(m, keys, values, &ebpf.BatchOptions{
 		ElemFlags: uint64(ebpf.UpdateAny),
 	}); restoreErr != nil {
-		return fmt.Errorf("%w; restoring the retired entries failed, so the kernel now lacks them: %v", err, restoreErr)
+		return fmt.Errorf("%w: restoring the retired entries failed, so the kernel now lacks them: %v; sync error: %v", errDomainRoutingRestoreFailed, restoreErr, err)
 	}
 	return err
 }

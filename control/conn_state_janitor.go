@@ -109,12 +109,16 @@ var (
 	tcpConnStateBlockedBackstop  = 5 * time.Minute
 	tcpConnStateUnpinnedBackstop = 10 * time.Minute
 	// tcpConnStateDirectBackstop bounds routed DIRECT entries with a non-zero
-	// mark. An established packet without the cached mark cannot be re-routed
-	// on the LAN ingress path, so retiring such an entry too eagerly would
-	// drop idle live flows; the long backstop trades that narrow failure mode
-	// for reclaiming entries whose silent flow is gone. DIRECT with mark 0 is
-	// behavior-neutral when missing and uses the unpinned backstop instead.
-	// Pressure mode halves this like every other backstop.
+	// mark. Only the entry carries that mark for established packets: once it
+	// is gone the kernel passes the flow through without it (the LAN ingress
+	// stateless passthrough in tproxy.c, counted in the passthrough stats), as
+	// it does for every pre-existing flow after a restart, until a new SYN is
+	// routed. Retiring such an entry therefore costs a silent flow its
+	// mark-based routing, never a drop; the long backstop keeps that cost off
+	// idle live flows while still reclaiming entries whose flow is gone.
+	// DIRECT with mark 0 is behavior-neutral when missing and uses the
+	// unpinned backstop instead. Pressure mode halves this like every other
+	// backstop.
 	tcpConnStateDirectBackstop = 24 * time.Hour
 
 	// connStateJanitorUsageWarnPercent is the conn_state occupancy at which
@@ -332,9 +336,10 @@ func connStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 }
 
 // tcpConnStateDirectMarked reports whether the kernel serves this flow from a
-// routed DIRECT verdict with a non-zero mark. Missing that entry changes the
-// packet's mark or drops it on LAN ingress, so such entries keep their mark
-// until the direct idle backstop retires them.
+// routed DIRECT verdict with a non-zero mark. Only the entry carries that mark
+// for established packets: once it is gone the kernel passes the flow through
+// without it, so such entries keep their mark until the direct idle backstop
+// retires them.
 func tcpConnStateDirectMarked(value *bpfConnState) bool {
 	return value != nil &&
 		value.Meta.Data.HasRouting != 0 &&
@@ -346,9 +351,9 @@ func tcpConnStateDirectMarked(value *bpfConnState) bool {
 // retirement owns this TCP entry: it was last refreshed before the reload and
 // carries a verdict that generation computed. Routed DIRECT entries with a
 // non-zero mark are exempt until their idle backstop: the kernel serves that
-// flow from this entry alone, and an established packet that finds it gone
-// cannot be re-routed (only a SYN is routed). DIRECT with mark 0 is not
-// exempt: the kernel's stateless fallback already passes it safely.
+// flow from this entry alone, and an established packet that finds it gone is
+// passed on without the cached mark (only a SYN is routed). DIRECT with mark 0
+// is not exempt: the kernel's stateless fallback already passes it safely.
 func tcpConnStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 	if !connStateStale(value, staleBeforeNs) {
 		return false
@@ -373,7 +378,8 @@ func tcpConnStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 //     those flows without a handoff, so they are never pinned; the long idle
 //     backstop still bounds silent entries that would otherwise occupy the map
 //     forever. If such a flow resumes after this backstop its established
-//     packets fail closed until a new SYN re-establishes state.
+//     packets pass through without the cached mark until a new SYN
+//     re-establishes state.
 type tcpConnStateBackstops struct {
 	closing     time.Duration
 	routingless time.Duration

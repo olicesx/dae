@@ -68,11 +68,14 @@ A truncated answer (`TC=1`, RFC 1035 §4.2.1) is retried over TCP, as RFC 7766
 `tcp+udp://` upstream always did. The built-in `asis` destination is not
 retried — the answer the destination sent is passed to the client as it
 arrived, so the client decides whether to retry, exactly as it would without
-dae in the path. Every other scheme keeps its declared transport.
+dae in the path. Every other scheme keeps its declared transport. A truncated
+reply is used as the retry signal without requiring it to echo the question;
+dae still rejects a truncated reply whose question names a different domain,
+and the final TCP answer is validated independently.
 
 ## Upstream failure handling
 
-After three consecutive exchange failures on a DNS path, dae skips that path for five seconds. Each unsuccessful recovery probe doubles the cooldown, up to 60 seconds. Once the cooldown ends, one query probes the path. A valid DNS reply, including a negative answer, clears the failure count. TCP and UDP, IPv4 and IPv6, and different outbounds have separate failure state. A healthy TCP path can still serve a `tcp+udp://` upstream while its UDP path is cooling down. Reloading the DNS runtime starts with fresh failure state.
+After three consecutive exchange failures on a DNS path, dae skips that path for five seconds. Once the cooldown ends, one admitted query probes the path; a failed probe doubles the cooldown, up to 60 seconds. A valid DNS reply, including a negative answer, clears the failure count. Only an exchange admitted after the path's latest trip can clear or extend that state: a late reply to an older in-flight query is ignored. A query canceled by the caller, or cut short by a local short-budget timeout rather than a full exchange timeout, is not evidence about the path: it neither counts as a failure nor clears the failure count. Health state is bounded; when it is full of in-flight exchanges, a query is forwarded untracked instead of being rejected. TCP and UDP, IPv4 and IPv6, and different outbounds have separate failure state. A healthy TCP path can still serve a `tcp+udp://` upstream while its UDP path is cooling down. Reloading the DNS runtime starts with fresh failure state.
 
 With optimistic caching enabled, an expired entry can remain eligible for up to 30 minutes after expiry while the path that supplied the answer is degraded. This only extends a shorter, finite stale window. Cached replies retain the configured stale reply TTL and remain subject to the cache size limit.
 

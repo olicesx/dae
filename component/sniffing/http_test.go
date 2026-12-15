@@ -135,3 +135,26 @@ func TestSniffTcpEndsOnCleanFinWithIncompleteHeaders(t *testing.T) {
 		t.Fatalf("sniff took %v; it must end at the FIN, not wait out the 10s deadline", elapsed)
 	}
 }
+
+// TestHTTPMethodPrefixesMatchTable locks the exported accessor to the internal
+// method table so callers gating on request-line prefixes cannot drift from
+// the parser's methods.
+func TestHTTPMethodPrefixesMatchTable(t *testing.T) {
+	prefixes := HTTPMethodPrefixes()
+	if len(prefixes) != len(httpMethods) {
+		t.Fatalf("HTTPMethodPrefixes() returned %d prefixes, want %d", len(prefixes), len(httpMethods))
+	}
+	for i, method := range httpMethods {
+		want := append(append([]byte(nil), method...), ' ')
+		if !bytes.Equal(prefixes[i], want) {
+			t.Errorf("prefix %d = %q, want %q", i, prefixes[i], want)
+		}
+	}
+	// Each call returns independent slices; a caller cannot mutate the table.
+	if len(prefixes) > 0 {
+		prefixes[0][0] = 'X'
+		if again := HTTPMethodPrefixes(); !bytes.Equal(again[0], append(append([]byte(nil), httpMethods[0]...), ' ')) {
+			t.Errorf("mutating a returned prefix changed the table: %q", again[0])
+		}
+	}
+}

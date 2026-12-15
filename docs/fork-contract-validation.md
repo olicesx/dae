@@ -26,9 +26,15 @@ are in dae, outbound, the quic-go fork's integration branch, and the
   read loop reads with a max-size buffer from then on. Receive loops that
   multiplex other traffic (hysteria2 obfs, udphop) read on after that drop
   instead of surfacing it to quic-go.
-- `netproxy.ReadBufferer` is how dae decides that inner reads may be batched:
-  a protocol reports the buffered plaintext it can vouch for, and a wrapper
-  must not report a window for a stream it cannot read ahead on.
+- `netproxy.ReadBufferer` is how dae decides that inner reads may be batched.
+  The count is layer-local: an implementation reports only bytes its own next
+  `Read` can return without waiting. A framing layer (AEAD chunks,
+  length-prefixed records, protocol frames) must not add bytes merely buffered
+  by a lower conn, because they can be a partial next frame; a transparent
+  wrapper may delegate to the lower conn only after the handshake or header it
+  owns has drained and while no `Read` holds its state. A positive count from
+  the outer `ReadBufferer` therefore means its next `Read` returns without
+  waiting.
 - A QUIC connection that never receives a DATAGRAM frame never allocates the
   DATAGRAM receive ring. The first `HandleDatagramFrame` allocates it, under
   the receive mutex and before the length admission check. FIFO delivery, the

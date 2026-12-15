@@ -7,6 +7,7 @@ package sniffing
 
 import (
 	"encoding/binary"
+	"errors"
 	"strings"
 
 	"github.com/daeuniverse/dae/component/sniffing/internal/quicutils"
@@ -21,30 +22,45 @@ const (
 	AssumedTlsClientHelloMaxLength = 4096
 )
 
+// tlsHandshakeMaxSize bounds the handshake bytes reassembled from consecutive
+// TLS records. A single record carries at most 65535 bytes; a stream that
+// needs more than this is treated as not sniffable instead of being buffered
+// without bound.
+const tlsHandshakeMaxSize = 64 << 10
+
 // SniffTls only supports tls1.2, tls1.3
 func (s *Sniffer) SniffTls() (d string, err error) {
 	// The Transport Layer Security (TLS) Protocol Version 1.3
 	// https://www.rfc-editor.org/rfc/rfc8446#page-27
 	boundary := 5
-	if s.buf.Len() < boundary {
+	data := s.buf.Bytes()
+	if len(data) < boundary {
 		// A record header can arrive split across reads. While what arrived
 		// still reads like one, only a stream can complete it.
-		if s.stream && isTlsRecordHeaderPrefix(s.buf.Bytes()) {
+		if s.stream && isTlsRecordHeaderPrefix(data) {
 			return "", ErrNeedMore
 		}
 		return "", ErrNotApplicable
 	}
 
-	if s.buf.Bytes()[0] != ContentType_HandShake || s.buf.Bytes()[1] != 0x03 {
+	if data[0] != ContentType_HandShake || data[1] != 0x03 {
 		return "", ErrNotApplicable
 	}
 
-	length := int(binary.BigEndian.Uint16(s.buf.Bytes()[3:5]))
-	search := s.buf.Bytes()[5:]
-	if len(search) < length {
+	length := int(binary.BigEndian.Uint16(data[3:5]))
+	if len(data)-boundary < length {
 		return "", ErrNeedMore
 	}
-	return extractSniFromTls(quicutils.BuiltinBytesLocator(search[:length]))
+	firstRecordPayload := data[boundary : boundary+length]
+
+	d, err = extractSniFromTls(quicutils.BuiltinBytesLocator(firstRecordPayload))
+	if err == nil || !errors.Is(err, ErrNotApplicable) || !tlsClientHelloNeedsMore(firstRecordPayload) {
+		return d, err
+	}
+	// This record carried only the start of a ClientHello. Reassemble the
+	// handshake bytes of the following handshake records and parse the
+	// completed message once.
+	return s.reassembleTlsClientHello(data, boundary+length, firstRecordPayload)
 }
 
 // isTlsRecordHeaderPrefix reports whether data is the start of a TLS record
@@ -55,6 +71,101 @@ func isTlsRecordHeaderPrefix(data []byte) bool {
 		return false
 	}
 	return len(data) < 2 || data[1] == 0x03
+}
+
+// tlsClientHelloNeedsMore reports whether the handshake bytes parsed so far
+// are a strict prefix of a ClientHello that can still fit in the reassembly
+// bound. A non-ClientHello type, an invalid legacy version, or an oversized
+// declared length stops reassembly so the parser's ErrNotApplicable verdict
+// stands instead of waiting for bytes that cannot help.
+func tlsClientHelloNeedsMore(data []byte) bool {
+	if len(data) == 0 || data[0] != HandShakeType_Hello {
+		return false
+	}
+	if len(data) < 4 {
+		return true
+	}
+	total := tlsHandshakeMessageLength(data)
+	if total > tlsHandshakeMaxSize || total <= len(data) {
+		return false
+	}
+	if len(data) >= 6 && !isTlsClientHelloVersion(data[4:6]) {
+		return false
+	}
+	return true
+}
+
+// tlsHandshakeMessageLength returns the full length of the first handshake
+// message in data: its 4-byte header plus the 3-byte declared body length.
+func tlsHandshakeMessageLength(data []byte) int {
+	return 4 + (int(data[1]) << 16) + (int(data[2]) << 8) + int(data[3])
+}
+
+// isTlsClientHelloVersion reports whether version is a supported ClientHello
+// legacy_version (TLS 1.0 through TLS 1.2; TLS 1.3 uses 0x0303 on the wire).
+func isTlsClientHelloVersion(version []byte) bool {
+	return version[0] == 0x03 && version[1] >= 0x01 && version[1] <= 0x03
+}
+
+// reassembleTlsClientHello continues a ClientHello across consecutive
+// handshake records. recordStart is the offset just past the first record and
+// firstPayload is that record's handshake bytes. The assembled handshake is
+// bounded by tlsHandshakeMaxSize. A stream returns ErrNeedMore for an
+// incomplete record or ClientHello; a packet, which cannot grow, keeps the
+// parser's verdict for the bytes it already has.
+func (s *Sniffer) reassembleTlsClientHello(data []byte, recordStart int, firstPayload []byte) (string, error) {
+	handshake := append([]byte(nil), firstPayload...)
+	for {
+		if len(handshake) >= 4 {
+			total := tlsHandshakeMessageLength(handshake)
+			if total > tlsHandshakeMaxSize {
+				return "", ErrNotApplicable
+			}
+			if total <= len(handshake) {
+				return extractSniFromTls(quicutils.BuiltinBytesLocator(handshake))
+			}
+			if len(handshake) >= 6 && !isTlsClientHelloVersion(handshake[4:6]) {
+				return "", ErrNotApplicable
+			}
+		} else if len(handshake) > 0 && handshake[0] != HandShakeType_Hello {
+			return "", ErrNotApplicable
+		}
+
+		if recordStart >= len(data) {
+			if s.stream {
+				return "", ErrNeedMore
+			}
+			return extractSniFromTls(quicutils.BuiltinBytesLocator(handshake))
+		}
+
+		record := data[recordStart:]
+		if len(record) < 5 {
+			if s.stream && isTlsRecordHeaderPrefix(record) {
+				return "", ErrNeedMore
+			}
+			return extractSniFromTls(quicutils.BuiltinBytesLocator(handshake))
+		}
+		if record[0] != ContentType_HandShake || record[1] != 0x03 {
+			return extractSniFromTls(quicutils.BuiltinBytesLocator(handshake))
+		}
+		length := int(binary.BigEndian.Uint16(record[3:5]))
+		if len(record)-5 < length {
+			return "", ErrNeedMore
+		}
+		payload := record[5 : 5+length]
+		take := len(payload)
+		if len(handshake) >= 4 {
+			if remaining := tlsHandshakeMessageLength(handshake) - len(handshake); remaining < take {
+				take = remaining
+			}
+		} else if room := tlsHandshakeMaxSize - len(handshake); room < take {
+			take = room
+		}
+		if take > 0 {
+			handshake = append(handshake, payload[:take]...)
+		}
+		recordStart += 5 + length
+	}
 }
 
 func extractSniFromTls(search quicutils.Locator) (sni string, err error) {

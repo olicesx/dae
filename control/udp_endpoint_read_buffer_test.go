@@ -101,6 +101,50 @@ func TestPacketReceiverFallbackEnlargesBufferAfterShortBufferDrop(t *testing.T) 
 	}
 }
 
+// TestPacketReceiverFallbackCopiesSmallReplyOutOfGrownBuffer pins the memory
+// bound after the fallback read buffer has grown: a small reply queued behind
+// the sender must not pin the whole 64 KiB read buffer. Before the fix the
+// handler observed a 64 KiB capacity for every queued reply.
+func TestPacketReceiverFallbackCopiesSmallReplyOutOfGrownBuffer(t *testing.T) {
+	conn := &shortBufferReadConn{sizes: make(chan int, 8), closed: make(chan struct{})}
+	got := make(chan string, 1)
+	caps := make(chan int, 1)
+	log := logrus.New()
+	log.SetOutput(io.Discard)
+	ue := &UdpEndpoint{
+		conn: conn,
+		handler: func(_ *UdpEndpoint, p []byte, _ netip.AddrPort) error {
+			caps <- cap(p)
+			got <- string(p)
+			return nil
+		},
+		poolKey: UdpEndpointKey{Dst: receiverTestFrom()},
+		log:     log,
+	}
+	require.False(t, ue.startTransportReceiver(), "registration must fall back to ReadFrom")
+	readDone := make(chan struct{})
+	go func() {
+		ue.startReadLoop()
+		close(readDone)
+	}()
+	select {
+	case p := <-got:
+		require.Equal(t, "reply", p)
+	case <-time.After(2 * time.Second):
+		t.Fatal("small reply after the dropped one was not delivered")
+	}
+	require.Less(t, <-caps, udpFallbackMaxReadSize/4,
+		"a small reply must not pin the enlarged fallback read buffer")
+	<-conn.sizes // initial small read
+	<-conn.sizes // read after the short-buffer drop
+	require.NoError(t, ue.Close())
+	select {
+	case <-readDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fallback read loop did not stop")
+	}
+}
+
 // socks5WireConn adapts a UDP socket to the fork packet conn interface the
 // SOCKS5 relay expects: netip addresses on reads, string addresses on writes.
 type socks5WireConn struct{ *net.UDPConn }

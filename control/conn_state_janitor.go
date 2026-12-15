@@ -108,6 +108,18 @@ var (
 	// flow's entry, so it keeps the wider margin.
 	tcpConnStateBlockedBackstop  = 5 * time.Minute
 	tcpConnStateUnpinnedBackstop = 10 * time.Minute
+	// tcpConnStateDirectBackstop bounds routed DIRECT entries with a non-zero
+	// mark. Only the entry carries that mark for established packets: once it
+	// is gone the kernel passes the flow through without it (the LAN ingress
+	// stateless passthrough in tproxy.c, counted in the passthrough stats), as
+	// it does for every pre-existing flow after a restart, until a new SYN is
+	// routed. Retiring such an entry therefore costs a silent flow its
+	// mark-based routing, never a drop; the long backstop keeps that cost off
+	// idle live flows while still reclaiming entries whose flow is gone.
+	// DIRECT with mark 0 is behavior-neutral when missing and uses the
+	// unpinned backstop instead. Pressure mode halves this like every other
+	// backstop.
+	tcpConnStateDirectBackstop = 24 * time.Hour
 
 	// connStateJanitorUsageWarnPercent is the conn_state occupancy at which
 	// the janitor warns, at most once a minute. The datapath overflow report
@@ -323,18 +335,30 @@ func connStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 	return staleBeforeNs > 0 && (value.LastSeenNs == 0 || value.LastSeenNs < staleBeforeNs)
 }
 
+// tcpConnStateDirectMarked reports whether the kernel serves this flow from a
+// routed DIRECT verdict with a non-zero mark. Only the entry carries that mark
+// for established packets: once it is gone the kernel passes the flow through
+// without it, so such entries keep their mark until the direct idle backstop
+// retires them.
+func tcpConnStateDirectMarked(value *bpfConnState) bool {
+	return value != nil &&
+		value.Meta.Data.HasRouting != 0 &&
+		value.Meta.Data.Outbound == uint8(consts.OutboundDirect) &&
+		value.Meta.Data.Mark != 0
+}
+
 // tcpConnStateStale reports whether the reload that requested stale
 // retirement owns this TCP entry: it was last refreshed before the reload and
-// carries a verdict that generation computed. A DIRECT verdict is exempt for
-// the same reason the unpinned backstop skips it: the kernel serves that flow
-// from this entry alone, and an established packet that finds it gone is
-// passed on without the cached mark. Retiring it could not re-route the
-// connection either, because only a SYN is routed.
+// carries a verdict that generation computed. Routed DIRECT entries with a
+// non-zero mark are exempt until their idle backstop: the kernel serves that
+// flow from this entry alone, and an established packet that finds it gone is
+// passed on without the cached mark (only a SYN is routed). DIRECT with mark 0
+// is not exempt: the kernel's stateless fallback already passes it safely.
 func tcpConnStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 	if !connStateStale(value, staleBeforeNs) {
 		return false
 	}
-	return value.Meta.Data.HasRouting == 0 || value.Meta.Data.Outbound != uint8(consts.OutboundDirect)
+	return !tcpConnStateDirectMarked(value)
 }
 
 // tcpConnStateBackstops are the idle ages after which the janitor retires a
@@ -346,18 +370,22 @@ func tcpConnStateStale(value *bpfConnState, staleBeforeNs uint64) bool {
 //     egress re-routes the packet), and a same-tuple SYN recreates it.
 //   - blocked: a cached BLOCK verdict. No flow adopts it, so nothing else
 //     ever releases it.
-//   - unpinned: a forwarded verdict without a flow. Userspace adopts a
+//   - unpinned: a forwarded verdict without a flow, and DIRECT without a
+//     non-zero mark (behavior-neutral when missing). Userspace adopts a
 //     forwarded flow by pinning its tuples for the flow's whole life, and
 //     releaseFlow deletes the entry when the last pin goes.
-//
-// DIRECT never takes the unpinned backstop: the kernel delivers those flows
-// without a handoff, so they are never pinned, and an idle direct connection
-// must keep its entry.
+//   - direct: a routed DIRECT verdict with a non-zero mark. The kernel passes
+//     those flows without a handoff, so they are never pinned; the long idle
+//     backstop still bounds silent entries that would otherwise occupy the map
+//     forever. If such a flow resumes after this backstop its established
+//     packets pass through without the cached mark until a new SYN
+//     re-establishes state.
 type tcpConnStateBackstops struct {
 	closing     time.Duration
 	routingless time.Duration
 	blocked     time.Duration
 	unpinned    time.Duration
+	direct      time.Duration
 }
 
 // tcpConnStateBackstopsFor returns the backstops in force. Pressure mode
@@ -369,12 +397,14 @@ func tcpConnStateBackstopsFor(aggressiveCleanup bool) tcpConnStateBackstops {
 		routingless: tcpConnStateRoutinglessBackstop,
 		blocked:     tcpConnStateBlockedBackstop,
 		unpinned:    tcpConnStateUnpinnedBackstop,
+		direct:      tcpConnStateDirectBackstop,
 	}
 	if aggressiveCleanup {
 		backstops.closing /= 2
 		backstops.routingless /= 2
 		backstops.blocked /= 2
 		backstops.unpinned /= 2
+		backstops.direct /= 2
 	}
 	return backstops
 }
@@ -395,8 +425,10 @@ func tcpConnStateExpired(value *bpfConnState, nowNano int64, backstops tcpConnSt
 		return age > backstops.routingless
 	case value.Meta.Data.Outbound == uint8(consts.OutboundBlock):
 		return age > backstops.blocked
+	case tcpConnStateDirectMarked(value):
+		return age > backstops.direct
 	case value.Meta.Data.Outbound == uint8(consts.OutboundDirect):
-		return false
+		return age > backstops.unpinned
 	default:
 		return age > backstops.unpinned
 	}
@@ -506,8 +538,9 @@ func (c *ControlPlane) cleanupConnStateMapBeforeLocked(aggressiveCleanup bool, s
 					}
 					// The backstops reach what no flow owns; the stale threshold
 					// additionally retires what the retired generation left
-					// behind, except for DIRECT, which keeps its entry for the
-					// reason tcpConnStateStale gives.
+					// behind, except for routed DIRECT with a non-zero mark,
+					// which keeps its entry until the direct idle backstop for
+					// the reason tcpConnStateStale gives.
 					if tcpConnStateExpired(&value, nowNano, tcpBackstops) ||
 						tcpConnStateStale(&value, staleBeforeNs) {
 						tcpKeysToDelete = append(tcpKeysToDelete, key)

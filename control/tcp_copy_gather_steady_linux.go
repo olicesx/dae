@@ -51,9 +51,9 @@ import (
 // mid-record does exactly that.
 //
 // A source without a readiness parks in Read, so its outer read takes the
-// buffer policy of relayBurstReader: the stage while the peer is quiet, a
-// 16 KiB buffer for the rest of a burst. Reads inside a batch use pooled
-// full-size buffers that the flush returns.
+// buffer policy of relayBurstReader: the stage while the peer is quiet, the
+// full relayCopyBufferSize for the rest of a burst. Reads inside a batch use
+// pooled full-size buffers that the flush returns.
 //
 // Enabled by default; set DAE_TCP_RELAY_WRITE_GATHER=0 to disable.
 
@@ -167,8 +167,8 @@ func relaySteadyGatherCopy(ctx context.Context, dst netproxy.Conn, src netproxy.
 	// A source with a readiness parks in wait and reads full-size buffers,
 	// and bytes buffered in a dae wrapper count as pending through it. One
 	// without parks in Read, so its outer read goes through the staged
-	// relayBurstReader: the stage while the peer is quiet, a 16 KiB buffer
-	// for the rest of a burst.
+	// relayBurstReader: the stage while the peer is quiet, the full
+	// relayCopyBufferSize for the rest of a burst.
 	ready := relayReadinessFor(src)
 	var burst *relayBurstReader
 	if ready == nil {

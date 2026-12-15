@@ -24,6 +24,31 @@ func newSemanticsController(t *testing.T) *DnsController {
 	})
 }
 
+// GetFqdn must identify the queried domain from the cache's own Domain field.
+// The first answer's owner name may be a CNAME target, empty, or absent.
+func TestDnsCacheGetFqdnUsesQueriedDomain(t *testing.T) {
+	entry := &DnsCache{
+		Domain: "query.example.",
+		Answer: []dnsmessage.RR{
+			&dnsmessage.A{Hdr: dnsmessage.RR_Header{
+				Name:   "cname-target.example.",
+				Rrtype: dnsmessage.TypeA,
+				Class:  dnsmessage.ClassINET,
+			}},
+		},
+	}
+	if got := entry.GetFqdn(); got != "query.example." {
+		t.Fatalf("GetFqdn() = %q, want the queried domain", got)
+	}
+	if got := (&DnsCache{Domain: "answerless.example."}).GetFqdn(); got != "answerless.example." {
+		t.Fatalf("GetFqdn() without answers = %q, want the queried domain", got)
+	}
+	var nilEntry *DnsCache
+	if got := nilEntry.GetFqdn(); got != "" {
+		t.Fatalf("nil GetFqdn() = %q, want empty", got)
+	}
+}
+
 func storedEntry(t *testing.T, c *DnsController, cacheKey string) *DnsCache {
 	t.Helper()
 	v, ok := c.dnsCache.Load(cacheKey)

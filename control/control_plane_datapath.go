@@ -230,6 +230,22 @@ func (c *ControlPlane) CommitPreparedDatapath() error {
 			return fmt.Errorf("stage routing epoch: %w", err)
 		}
 	}
+	// Move DNS controller ownership before the cache refresh. From here on every
+	// cache mutation projects through the replacement runtime into this plane's
+	// staged slot; the refresh then observes the shared cache and replays, while
+	// mutations blocked behind its projection lock land in that same slot after
+	// the refresh releases it. Waiting for upstream availability first ensures
+	// queries served by the still-attached old listener never execute on the
+	// replacement runtime before it is warm.
+	if c.preparedDNSControllerHook != nil {
+		if err := c.waitDNSUpstreamAvailable(c.ctx, preparedDNSWarmupTimeout); err != nil {
+			return fmt.Errorf("wait for DNS upstream availability before prepared controller handoff: %w", err)
+		}
+		if err := c.preparedDNSControllerHook(); err != nil {
+			return fmt.Errorf("hand off DNS controller for prepared cutover: %w", err)
+		}
+		c.preparedDNSControllerHook = nil
+	}
 	refreshedDnsReloadCache, err := c.refreshDnsReloadCacheForCutover()
 	if err != nil {
 		return fmt.Errorf("refresh DNS reload cache for cutover: %w", err)
@@ -341,6 +357,10 @@ func (c *ControlPlane) RestoreDatapathForReloadRollback() error {
 	if err := c.publishRoutingEpoch(); err != nil {
 		return fmt.Errorf("restore publish routing epoch: %w", err)
 	}
+	// clearDomainRoutingSlot also cleared this generation's SNI entries above.
+	// The live SNI owners were never discarded, so rebuild their projections
+	// now that the restored slot is active again.
+	c.sniLearning.reprojectActiveSlot()
 	c.core.activateBpfHookFlip()
 	return nil
 }

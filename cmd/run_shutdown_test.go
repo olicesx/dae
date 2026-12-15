@@ -1142,6 +1142,33 @@ func TestBuildPreparedDNSHandoffHooksReuseHookReusesControllerAndListener(t *tes
 	}
 }
 
+func TestBuildPreparedDNSHandoffHooksControllerHookReusesController(t *testing.T) {
+	var reuseControllerCalls int
+	var reuseListenerCalls int
+	hooks := buildPreparedDNSHandoffHooks(newDiscardLogger(), true, preparedDNSHandoffHookCallbacks{
+		reuseController: func() bool {
+			reuseControllerCalls++
+			return true
+		},
+		reuseListener: func() bool {
+			reuseListenerCalls++
+			return true
+		},
+	})
+	if hooks.controllerHook == nil {
+		t.Fatal("controllerHook = nil, want non-nil")
+	}
+	if err := hooks.controllerHook(); err != nil {
+		t.Fatalf("controllerHook() error = %v", err)
+	}
+	if reuseControllerCalls != 1 {
+		t.Fatalf("reuseControllerCalls = %d, want 1", reuseControllerCalls)
+	}
+	if reuseListenerCalls != 0 {
+		t.Fatalf("reuseListenerCalls = %d, want 0 before the listener cutover", reuseListenerCalls)
+	}
+}
+
 func TestBuildPreparedDNSHandoffHooksReuseHookRejectsControllerFailure(t *testing.T) {
 	var reuseListenerCalls int
 	hooks := buildPreparedDNSHandoffHooks(newDiscardLogger(), true, preparedDNSHandoffHookCallbacks{

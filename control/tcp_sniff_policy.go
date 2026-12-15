@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/daeuniverse/dae/common/consts"
+	"github.com/daeuniverse/dae/component/sniffing"
 )
 
 const (
@@ -247,18 +248,11 @@ func (c *ControlPlane) clearAllTcpSniffNegative() {
 	clear(c.tcpSniffNegSet)
 }
 
-var httpLikePrefixes = [][]byte{
-	[]byte("GET "),
-	[]byte("POST "),
-	[]byte("HEAD "),
-	[]byte("PUT "),
-	[]byte("DELETE "),
-	[]byte("OPTIONS "),
-	[]byte("PATCH "),
-	[]byte("CONNECT "),
-	[]byte("TRACE "),
-	[]byte("PRI * HTTP/2.0"),
-}
+// httpLikePrefixes are the HTTP request-line prefixes that make a TCP flow
+// worth sniffing. The method list comes from component/sniffing so the gate
+// and the parser cannot drift; the HTTP/2 client connection preface is not an
+// HTTP method and stays local to this gate.
+var httpLikePrefixes = append(sniffing.HTTPMethodPrefixes(), []byte("PRI * HTTP/2.0"))
 
 func hasPrefixOverlap(probed, prefix []byte) bool {
 	if len(probed) == 0 || len(prefix) == 0 {

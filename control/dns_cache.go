@@ -97,11 +97,15 @@ func ttlFromDeadline(deadline time.Time, now time.Time) uint32 {
 	return uint32(ttlSeconds)
 }
 
+// GetFqdn returns the queried domain recorded for this cache entry. The DNS
+// wire response cannot serve as the source of truth: the first answer's owner
+// name may be empty, a CNAME target, or otherwise differ from the query name
+// (and an entry can legitimately have no answers).
 func (c *DnsCache) GetFqdn() string {
-	if len(c.Answer) > 0 {
-		return c.Answer[0].Header().Name
+	if c == nil {
+		return ""
 	}
-	return ""
+	return c.Domain
 }
 
 // ComputeBpfDataHash computes a hash of the data used for BPF updates.

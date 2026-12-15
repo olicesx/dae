@@ -290,13 +290,23 @@ type preparedDNSHandoffHookCallbacks struct {
 }
 
 type preparedDNSHandoffHooks struct {
-	reuseHook func() error
-	startHook func() error
+	controllerHook func() error
+	reuseHook      func() error
+	startHook      func() error
 }
 
 func buildPreparedDNSHandoffHooks(log *logrus.Logger, enableReuse bool, callbacks preparedDNSHandoffHookCallbacks) preparedDNSHandoffHooks {
 	var hooks preparedDNSHandoffHooks
 	if enableReuse {
+		// The controller handoff runs before the prepared datapath commits its
+		// cache refresh. The later reuse hook remains the fallback for paths
+		// that did not commit the handoff hook and must be idempotent there.
+		hooks.controllerHook = func() error {
+			if callbacks.reuseController == nil || !callbacks.reuseController() {
+				return fmt.Errorf("reuse DNS controller for prepared handoff")
+			}
+			return nil
+		}
 		hooks.reuseHook = func() error {
 			if callbacks.reuseController == nil || !callbacks.reuseController() {
 				return fmt.Errorf("reuse DNS controller for prepared handoff")
@@ -335,6 +345,9 @@ func (m *reloadManager) installPreparedDNSHandoffHooks(log *logrus.Logger, curre
 	}
 	hooks := buildPreparedDNSHandoffHooks(log, dnsConfigEqual(handoff.oldConf, conf), preparedDNSHandoffHookCallbacks{
 		reuseController: func() bool {
+			if handoff.dnsControllerMoved {
+				return true
+			}
 			reused := current.ReuseDNSControllerFrom(handoff.oldControlPlane)
 			handoff.dnsControllerMoved = reused
 			return reused
@@ -346,6 +359,9 @@ func (m *reloadManager) installPreparedDNSHandoffHooks(log *logrus.Logger, curre
 		},
 		stopOldListener: handoff.oldControlPlane.StopDNSListener,
 	})
+	if hooks.controllerHook != nil {
+		current.SetPreparedDNSControllerHook(hooks.controllerHook)
+	}
 	if hooks.reuseHook != nil {
 		current.SetPreparedDNSReuseHook(hooks.reuseHook)
 	}

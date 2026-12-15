@@ -15,7 +15,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/okzk/sdnotify v0.0.0-20240725214427-1c1fdd37c5ac
-	github.com/olicesx/quic-go v0.0.0-20261210132057-de711927e882
+	github.com/olicesx/quic-go v0.0.0-20261215115811-a6894d406f9a
 	github.com/panjf2000/ants/v2 v2.11.5
 	github.com/safchain/ethtool v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.1
@@ -126,13 +126,16 @@ require (
 // for it (14,070 -> 491 bytes per idle receive queue, measured). The revision
 // also makes an http3 transport test deterministic: it now declares the
 // handshake probe a finished dial can receive, where a scheduling race failed
-// the fork regression job under load.
+// the fork regression job under load. This revision also keeps the accept-queue
+// drain test independent of dial order: it closes only the server side of each
+// accepted connection and reports context.Cause, where closing conns[i] failed
+// when the queue reordered connections under load.
 // This pin caps a GSO batch at 64 segments. Linux rejects more than 128
 // (UDP_MAX_SEGMENTS) with EINVAL, which the send conn answers by resending
 // one packet per syscall and dropping GSO for the rest of the connection; the
 // 20 KiB batch buffer alone let hundreds of the short DATAGRAM packets of
 // UDP relay traffic into one send.
-replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261210132057-de711927e882
+replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261215115811-a6894d406f9a
 
 // github.com/olicesx/utls is refraction-networking/utls v1.8.2 plus the port of
 // Go crypto/tls commit 0d1836382fd0, the change the standard-library overlay
@@ -267,7 +270,8 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // discard instead of the typed drop, which left the stream out of frame. The
 // anytls coalescer reports a failed self-flush from the write that crossed
 // its hard limit. The fork advances its quic-go requirement to the GSO
-// segment cap, the revision dae pins above.
+// segment cap and the accept-queue close test fix, the revision dae pins
+// above.
 // This pin makes ReadBuffered layer-local: a framing wrapper reports only
 // bytes its own next Read can return (its decrypted remainder or control
 // bytes), never bytes merely buffered below a partial next frame. Transparent
@@ -277,4 +281,4 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // dae's gather/steady relay path can trust it, while a partial frame under
 // shadowsocks, shadowsocks_2022, vmess, or framing-phase Vision no longer
 // appears readable.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261215105745-ba3050ec71ee
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261215120059-f79cd493815b

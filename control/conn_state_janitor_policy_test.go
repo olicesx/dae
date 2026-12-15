@@ -75,6 +75,16 @@ func TestTCPConnStateExpired(t *testing.T) {
 			t.Errorf("%s: tcpConnStateExpired = %v, want %v", tc.name, got, tc.expired)
 		}
 	}
+
+	// A freshly booted host has a monotonic clock younger than every backstop.
+	// An entry the kernel never stamped must still read as infinitely old;
+	// subtracting its zero timestamp from a small clock would make it look
+	// young and let it survive until uptime passed the backstop.
+	freshBootNano := int64(time.Minute)
+	neverStamped := tcpBackstopEntry(freshBootNano, -1, active, true, forwarded)
+	if !tcpConnStateExpired(&neverStamped, freshBootNano, backstops) {
+		t.Error("never-stamped entry must expire even when the monotonic clock is younger than the backstop")
+	}
 }
 
 func TestTCPConnStateBackstopsHalveUnderPressure(t *testing.T) {

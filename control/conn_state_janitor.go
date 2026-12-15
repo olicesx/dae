@@ -417,6 +417,9 @@ func tcpConnStateBackstopsFor(aggressiveCleanup bool) tcpConnStateBackstops {
 // as infinitely old under every age rule; the kernel stamps each entry it
 // creates, so it cannot occur in production.
 func tcpConnStateExpired(value *bpfConnState, nowNano int64, backstops tcpConnStateBackstops) bool {
+	if value.LastSeenNs == 0 {
+		return true
+	}
 	age := time.Duration(nowNano - int64(value.LastSeenNs))
 	switch {
 	case value.State == tcpConnStateClosing:
@@ -528,7 +531,7 @@ func (c *ControlPlane) cleanupConnStateMapBeforeLocked(aggressiveCleanup bool, s
 						}
 					}
 					age := nowNano - int64(value.LastSeenNs)
-					if age > timeout || connStateStale(&value, staleBeforeNs) {
+					if value.LastSeenNs == 0 || age > timeout || connStateStale(&value, staleBeforeNs) {
 						udpKeysToDelete = append(udpKeysToDelete, key)
 					}
 				case unix.IPPROTO_TCP:

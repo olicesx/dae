@@ -132,6 +132,9 @@ func TestConnStateJanitorBoundaries(t *testing.T) {
 	}
 	entries := []entry{
 		{"udp fresh", udpKey(1001, 443, 1), state(uint64(now-normalTimeout/2), 0, 1), true},
+		// A zero LastSeenNs was never stamped by the kernel and reads as
+		// infinitely old, even when the host's uptime is short.
+		{"udp zero last-seen", udpKey(1005, 443, 5), state(0, 0, 1), false},
 		{"udp expired", udpKey(1002, 443, 2), state(uint64(now-normalTimeout-sec), 0, 1), false},
 		{"udp dns fresh", udpKey(1003, dnsPort, 3), state(uint64(now-dnsTimeout/2), 0, 1), true},
 		{"udp dns expired", udpKey(1004, dnsPort, 4), state(uint64(now-dnsTimeout-sec), 0, 1), false},

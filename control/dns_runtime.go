@@ -34,6 +34,7 @@ type controlPlaneDNSRuntime struct {
 	dnsListener               *DNSListener
 	dnsListenerStopRegistered bool
 	delayDNSListenerStart     bool
+	preparedDNSControllerHook func() error
 	preparedDNSReuseHook      func() error
 	preparedDNSStartHook      func() error
 	dnsUpstreamsReady         chan struct{}
@@ -156,6 +157,15 @@ func (r *controlPlaneDNSRuntime) setPreparedDNSStartHook(hook func() error) {
 		return
 	}
 	r.preparedDNSStartHook = hook
+}
+
+// setPreparedDNSControllerHook installs the controller ownership transfer that
+// must happen before the prepared datapath refresh publishes the new slot.
+func (r *controlPlaneDNSRuntime) setPreparedDNSControllerHook(hook func() error) {
+	if r == nil {
+		return
+	}
+	r.preparedDNSControllerHook = hook
 }
 
 func (r *controlPlaneDNSRuntime) setPreparedDNSReuseHook(hook func() error) {

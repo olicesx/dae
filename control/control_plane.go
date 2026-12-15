@@ -3436,6 +3436,17 @@ func (c *ControlPlane) SetPreparedDNSStartHook(hook func() error) {
 	c.setPreparedDNSStartHook(hook)
 }
 
+// SetPreparedDNSControllerHook installs the DNS controller handoff for a
+// prepared staged reload. CommitPreparedDatapath runs it after staging the new
+// routing epoch and before refreshing the projected cache, so cache mutations
+// during the cutover window already go through the replacement runtime.
+func (c *ControlPlane) SetPreparedDNSControllerHook(hook func() error) {
+	if c == nil {
+		return
+	}
+	c.setPreparedDNSControllerHook(hook)
+}
+
 func (c *ControlPlane) SetPreparedDNSReuseHook(hook func() error) {
 	if c == nil {
 		return

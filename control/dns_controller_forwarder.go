@@ -491,7 +491,13 @@ func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.
 	key := newDnsForwarderKey(upstream, dialArg)
 	attempt, err := health.admit(dnsUpstreamHealthKey(upstream, key), time.Now())
 	if err != nil {
-		return nil, nil, err
+		if !errors.Is(err, errDnsUpstreamHealthFull) {
+			return nil, nil, err
+		}
+		// Capacity is held entirely by in-flight exchanges. Health tracking is
+		// best-effort bookkeeping; the query still forwards without it rather
+		// than failing because a diagnostic table is saturated.
+		attempt = dnsUpstreamAttempt{}
 	}
 	outcome := dnsUpstreamUnobserved
 	defer func() { health.finish(attempt, outcome, time.Now(), c.log) }()
@@ -515,13 +521,43 @@ func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.
 			if ctx.Err() == context.DeadlineExceeded && commonerrors.IsClosedConnection(err) {
 				healthErr = context.DeadlineExceeded
 			}
-			// A shortened caller deadline is not the path's exchange budget.
+			// A shortened caller deadline is not the path's exchange budget:
+			// the expiry is local bookkeeping that says nothing about the
+			// upstream. It must not feed failure evidence, retire the cached
+			// forwarder, log a forward failure, or report the dialer
+			// unavailable. Only a full exchange budget (or a non-timeout
+			// failure) is attributable to the path.
 			var timeoutError interface{ Timeout() bool }
-			shortBudgetExpired := timeout < consts.DefaultDialTimeout && errors.As(healthErr, &timeoutError) && timeoutError.Timeout()
-			if parent.Err() == nil && !shortBudgetExpired && dnsForwardFailurePolicyFor(classifyDnsForwardError(healthErr)).countFailure {
+			if timeout < consts.DefaultDialTimeout && errors.As(healthErr, &timeoutError) && timeoutError.Timeout() {
+				return nil, nil, err
+			}
+			if parent.Err() == nil && dnsForwardFailurePolicyFor(classifyDnsForwardError(healthErr)).countFailure {
 				outcome = dnsUpstreamFailed
 			}
 			c.handleDnsForwardFailure(upstream, dialArg, key, entry, err)
+			return nil, nil, err
+		}
+		// A truncated (TC=1) reply is the transport's retry signal, not a
+		// final answer: it may omit the echoed question, so the response and
+		// echo validation below would reject it before the TCP upgrade runs.
+		// Handle the truncation signal first, but keep a reply that carries a
+		// question for another name a clearly unrelated response.
+		if errors.Is(err, ErrDNSTruncated) {
+			if response != nil && question.Name != "" && len(response.Question) > 0 && !questionEchoMatches(question, response) {
+				if parent.Err() == nil {
+					outcome = dnsUpstreamFailed
+				}
+				return nil, nil, fmt.Errorf("upstream %v %w", upstream, errDnsQuestionEcho)
+			}
+			if response == nil || response.Response {
+				if parent.Err() == nil && response != nil {
+					outcome = dnsUpstreamAnswered
+				}
+				// A TC=1 reply is evidence of reachability even though it is
+				// not a usable answer; the TCP retry still validates the
+				// final response on its own leg.
+				c.reportDnsForwardSuccess(dialArg)
+			}
 			return nil, nil, err
 		}
 		if response != nil && !response.Response {
@@ -552,11 +588,6 @@ func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.
 			outcome = dnsUpstreamAnswered
 		}
 		c.reportDnsForwardSuccess(dialArg)
-		if err != nil {
-			// A valid TC=1 response is evidence of reachability and keeps the
-			// existing TCP upgrade path, without retiring the session.
-			return nil, nil, err
-		}
 		entry.consecutiveErrors.Store(0)
 		if attempt.state == nil {
 			return response, nil, nil

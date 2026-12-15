@@ -304,7 +304,9 @@ func TestSniLearningSweepExpiresOwnerAndDeletesBothSlots(t *testing.T) {
 // TestSniLearningSweepOfRetiredPlaneTouchesNeitherSlot moves the kernel to
 // the other slot, as a shared-BPF reload does, before the owner expires. The
 // successor plane's projections of the IP live there, and the retiree's own
-// slot was already cleared: the sweep must only age the tracker memory.
+// slot was already cleared: the sweep must only age the tracker memory. The
+// observation cache deliberately still says slot 0: destructive checks must
+// read the authoritative selector rather than trust the cache.
 func TestSniLearningSweepOfRetiredPlaneTouchesNeitherSlot(t *testing.T) {
 	s, fake, core := newTestSniLearning(t, false)
 	addr := testAddr(t, "2001:db8::b")
@@ -312,7 +314,8 @@ func TestSniLearningSweepOfRetiredPlaneTouchesNeitherSlot(t *testing.T) {
 	s.processTask(<-s.queue)
 	_, putNBefore, _ := fake.snapshot()
 
-	core.publishActiveRoutingEpochSlotCache(1)
+	core.publishActiveRoutingEpochSlotCache(0)
+	core.routingEpochActiveSlotLookup = func() (uint32, error) { return 1, nil }
 	s.sweep(time.Now().Add(s.ttl + time.Second))
 
 	if _, putN, dels := fake.snapshot(); putN != putNBefore || len(dels) != 0 {
@@ -361,6 +364,128 @@ func TestSniLearningStaleEpochTaskIsDropped(t *testing.T) {
 	}
 	if got := s.Stats().StaleDropped; got != 1 {
 		t.Fatalf("staleDropped = %d, want 1", got)
+	}
+}
+
+// newTestSniMergeMatcher gives three distinct non-terminal domain bits so a
+// test can tell which owners were merged into the latest projection.
+func newTestSniMergeMatcher(t *testing.T) *RoutingMatcher {
+	t.Helper()
+	dm := domain_matcher.NewAhocorasickSlimtrie(logrus.New(), consts.MaxMatchSetLen)
+	dm.AddSet(0, []string{"old.example"}, consts.RoutingDomainKey_Suffix)
+	dm.AddSet(1, []string{"live.example"}, consts.RoutingDomainKey_Suffix)
+	dm.AddSet(2, []string{"new.example"}, consts.RoutingDomainKey_Suffix)
+	if err := dm.Build(); err != nil {
+		t.Fatalf("build domain matcher: %v", err)
+	}
+	compiled := []compiledRoutingMatch{
+		{matchType: consts.MatchType_DomainSet, outbound: testSniGroupOutbound},
+		{matchType: consts.MatchType_DomainSet, outbound: testSniGroupOutbound},
+		{matchType: consts.MatchType_DomainSet, outbound: testSniGroupOutbound},
+		{matchType: consts.MatchType_Fallback, outbound: consts.OutboundDirect},
+	}
+	return &RoutingMatcher{
+		domainMatcher:      dm,
+		compiledMatches:    compiled,
+		needs:              computeRoutingMatcherNeeds(compiled),
+		terminalDomainMask: buildTerminalDomainMask(compiled),
+	}
+}
+
+// TestSniLearningSweepRecomputesMergeAfterConcurrentLearn reproduces the
+// lost-update window: the sweep snapshots the remaining owner, a learning task
+// adds a newer owner and projects it, then the sweep must not overwrite that
+// newer merge with its snapshot.
+func TestSniLearningSweepRecomputesMergeAfterConcurrentLearn(t *testing.T) {
+	core := &controlPlaneCore{}
+	const epoch = uint64(7)
+	core.routingEpochPolicyEpoch.Store(epoch)
+	core.routingEpochSlot.Store(0)
+	global := &config.Global{
+		SniLearning:    true,
+		SniLearningTtl: 300 * time.Second,
+	}
+	s := newSniLearning(core, newTestSniMergeMatcher(t), logrus.New(), global, 30*time.Millisecond, consts.DialMode_Domain, epoch)
+	if s == nil {
+		t.Fatal("newSniLearning returned nil for an enabled configuration")
+	}
+	fake := newFakeSniMapWriter()
+	s.writerOverride = fake
+	addr := testAddr(t, "2001:db8::c")
+
+	s.LearnSniffed(addr, "old.example", sniffing.SniffProtocolTLS)
+	s.processTask(<-s.queue)
+	s.LearnSniffed(addr, "live.example", sniffing.SniffProtocolTLS)
+	s.processTask(<-s.queue)
+
+	s.trackerMu.Lock()
+	s.owners["old.example"].expiresAt = time.Now().Add(-time.Second)
+	s.trackerMu.Unlock()
+
+	// The sweep has now taken its affected-address snapshot. Pause it before
+	// projection, learn and project a newer owner, then let the sweep write.
+	s.sweepWithAfterSnapshot(time.Now(), func() {
+		s.LearnSniffed(addr, "new.example", sniffing.SniffProtocolTLS)
+		s.processTask(<-s.queue)
+	})
+
+	puts, _, _ := fake.snapshot()
+	key := bpfRoutingEpochIp{Slot: 0, Addr: sniRoutingKey(addr)}
+	value, ok := puts[key]
+	if !ok {
+		t.Fatalf("no projected entry for %v: %+v", addr, puts)
+	}
+	if !bitSet(value, 1) {
+		t.Fatalf("live owner bit missing after sweep: %+v", value)
+	}
+	if !bitSet(value, 2) {
+		t.Fatalf("newer owner bit was lost by a stale sweep snapshot: %+v", value)
+	}
+}
+
+// TestSniLearningReprojectActiveSlotRestoresClearedMap covers the datapath
+// rollback path: clearDomainRoutingSlot clears the SNI map but keeps live
+// owners, so reprojectActiveSlot must rebuild them.
+func TestSniLearningReprojectActiveSlotRestoresClearedMap(t *testing.T) {
+	s, fake, _ := newTestSniLearning(t, false)
+	addr := testAddr(t, "2001:db8::d")
+	s.LearnSniffed(addr, "a.group.example", sniffing.SniffProtocolTLS)
+	s.processTask(<-s.queue)
+
+	// Simulate clearReloadSniRoutingMapSlot by replacing the map contents.
+	cleared := newFakeSniMapWriter()
+	s.writerOverride = cleared
+	s.reprojectActiveSlot()
+
+	puts, _, _ := cleared.snapshot()
+	key := bpfRoutingEpochIp{Slot: 0, Addr: sniRoutingKey(addr)}
+	if _, ok := puts[key]; !ok {
+		t.Fatalf("live SNI owner was not reprojected after the slot clear: %+v", puts)
+	}
+	if _, _, dels := fake.snapshot(); len(dels) != 0 {
+		t.Fatalf("reprojection unexpectedly deleted an entry: %+v", dels)
+	}
+}
+
+// Expired owners must not come back to life when a rollback rebuilds the
+// cleared active slot; the rollback paths do not run the periodic sweep first.
+func TestSniLearningReprojectActiveSlotSkipsExpiredOwners(t *testing.T) {
+	s, _, _ := newTestSniLearning(t, false)
+	addr := testAddr(t, "2001:db8::e")
+	s.LearnSniffed(addr, "a.group.example", sniffing.SniffProtocolTLS)
+	s.processTask(<-s.queue)
+	s.trackerMu.Lock()
+	s.owners["a.group.example"].expiresAt = time.Now().Add(-time.Second)
+	s.trackerMu.Unlock()
+
+	cleared := newFakeSniMapWriter()
+	s.writerOverride = cleared
+	s.reprojectActiveSlot()
+
+	puts, _, _ := cleared.snapshot()
+	key := bpfRoutingEpochIp{Slot: 0, Addr: sniRoutingKey(addr)}
+	if _, ok := puts[key]; ok {
+		t.Fatalf("expired SNI owner was resurrected after rollback: %+v", puts)
 	}
 }
 

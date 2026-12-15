@@ -294,7 +294,6 @@ func (s *sniLearning) processTask(task sniLearnTask) {
 		s.ips[task.addr] = domains
 	}
 	domains[task.domain] = struct{}{}
-	merged := s.mergedBitmapLocked(task.addr)
 	s.trackerMu.Unlock()
 
 	if s.log.IsLevelEnabled(logrus.DebugLevel) {
@@ -304,7 +303,7 @@ func (s *sniLearning) processTask(task sniLearnTask) {
 			"ttl":    s.ttl.String(),
 		}).Debug("SNI learned")
 	}
-	s.projectAddr(task.addr, merged, task.epoch)
+	s.reconcileAddr(task.addr, task.epoch, false)
 }
 
 // rawOwnerBitmap computes the un-gated domain bitmap for one domain.
@@ -355,49 +354,91 @@ func (s *sniLearning) verifySlotLocked(slot uint32, epoch uint64) bool {
 	if current != slot || !validRoutingEpochSlot(current) {
 		return false
 	}
-	active, err := s.core.readActiveRoutingEpochSlot()
+	active, err := s.core.readActiveRoutingEpochSlotFresh()
 	if err != nil || active != current {
 		return false
 	}
 	return true
 }
 
-// projectAddr writes (or removes) one IP's merged entry in the active slot.
-func (s *sniLearning) projectAddr(addr [4]uint32, merged bpfDomainRouting, epoch uint64) {
+// desiredBitmapLocked returns the bitmap this IP should have in the map.
+// Caller holds trackerMu.
+func (s *sniLearning) desiredBitmapLocked(addr [4]uint32) bpfDomainRouting {
+	merged := s.mergedBitmapLocked(addr)
 	if !s.allowTerminal {
 		s.matcher.gateTerminalDomainBits(&merged)
 	}
-	slot := s.core.routingEpochSlot.Load()
-	s.core.domainRoutingProjectionMu[slot].Lock()
-	defer s.core.domainRoutingProjectionMu[slot].Unlock()
-	if !s.verifySlotLocked(slot, epoch) {
-		s.staleDropped.Add(1)
-		// Expected during reload windows: the task simply re-learns on the
-		// next connection. Debug, not a warning.
-		s.log.Debugf("SNI learning: dropped stale task (epoch/slot mismatch) for addr %v", sniRoutingKeyAddr(addr))
-		return
-	}
-	writer := s.writer()
-	if writer == nil {
-		s.log.Warnf("SNI learning: no map writer available")
-		return
-	}
-	if isZeroDomainRoutingBitmap(merged) {
-		// Zero gated bitmap: identical to a map miss for the kernel, so skip
-		// the entry and keep the capacity.
-		if err := writer.del(bpfRoutingEpochIp{Slot: slot, Addr: addr}); err != nil {
-			s.log.Warnf("SNI learning: delete sni_routing_map entry: %v", err)
+	return merged
+}
+
+// reconcileAddr makes the active slot's entry for addr reflect the
+// authoritative tracker and optionally removes the entry from the other slot.
+// The desired bitmap is recomputed under the slot projection mutex and
+// trackerMu, so a stale caller cannot overwrite a newer merge with an older
+// snapshot. It is the single write path for both learning tasks and sweeps.
+func (s *sniLearning) reconcileAddr(addr [4]uint32, epoch uint64, cleanInactive bool) {
+	active := s.core.routingEpochSlot.Load()
+	for slot := range uint32(routingEpochSlotCount) {
+		if !cleanInactive && slot != active {
+			continue
 		}
-		s.mapDeleted.Add(1)
-		return
-	}
-	if err := writer.put(bpfRoutingEpochIp{Slot: slot, Addr: addr}, merged); err != nil {
-		s.log.Warnf("SNI learning: update sni_routing_map: %v", err)
-		return
-	}
-	s.mapWritten.Add(1)
-	if s.log.IsLevelEnabled(logrus.DebugLevel) {
-		s.log.Debugf("SNI projected slot=%d addr=%v", slot, sniRoutingKeyAddr(addr))
+		mu := &s.core.domainRoutingProjectionMu[slot]
+		mu.Lock()
+		if !s.verifySlotLocked(active, epoch) {
+			mu.Unlock()
+			s.staleDropped.Add(1)
+			// Expected during reload windows: the task simply re-learns on the
+			// next connection. Debug, not a warning.
+			s.log.Debugf("SNI learning: dropped stale task (epoch/slot mismatch) for addr %v", sniRoutingKeyAddr(addr))
+			return
+		}
+		if s.released.Load() {
+			mu.Unlock()
+			return
+		}
+		if slot == active {
+			s.trackerMu.Lock()
+			if s.released.Load() {
+				s.trackerMu.Unlock()
+				mu.Unlock()
+				return
+			}
+			merged := s.desiredBitmapLocked(addr)
+			s.trackerMu.Unlock()
+			writer := s.writer()
+			if writer == nil {
+				s.log.Warnf("SNI learning: no map writer available")
+				mu.Unlock()
+				continue
+			}
+			if isZeroDomainRoutingBitmap(merged) {
+				// Zero gated bitmap: identical to a map miss for the kernel, so
+				// skip the entry and keep the capacity.
+				if err := writer.del(bpfRoutingEpochIp{Slot: slot, Addr: addr}); err != nil {
+					s.log.Warnf("SNI learning: delete sni_routing_map entry: %v", err)
+				}
+				s.mapDeleted.Add(1)
+				mu.Unlock()
+				continue
+			}
+			if err := writer.put(bpfRoutingEpochIp{Slot: slot, Addr: addr}, merged); err != nil {
+				s.log.Warnf("SNI learning: update sni_routing_map: %v", err)
+				mu.Unlock()
+				continue
+			}
+			s.mapWritten.Add(1)
+			if s.log.IsLevelEnabled(logrus.DebugLevel) {
+				s.log.Debugf("SNI projected slot=%d addr=%v", slot, sniRoutingKeyAddr(addr))
+			}
+			mu.Unlock()
+			continue
+		}
+		if err := s.writer().del(bpfRoutingEpochIp{Slot: slot, Addr: addr}); err != nil {
+			s.log.Warnf("SNI learning: delete sni_routing_map entry: %v", err)
+		} else {
+			s.mapDeleted.Add(1)
+		}
+		mu.Unlock()
 	}
 }
 
@@ -409,13 +450,17 @@ func (s *sniLearning) projectAddr(addr [4]uint32, merged bpfDomainRouting, epoch
 // Both stop once the kernel routes through the other slot (verifySlotLocked):
 // a retired plane's deletions would hit the successor's live entries.
 func (s *sniLearning) sweep(now time.Time) {
+	s.sweepWithAfterSnapshot(now, nil)
+}
+
+// sweepWithAfterSnapshot is sweep with a test seam after the tracker snapshot
+// and before projection; production passes nil. Learning tasks and sweeps
+// serialize on the projection mutex and always recompute the merged bitmap at
+// the write point, so this seam exposes the level-triggered property without
+// changing production behavior.
+func (s *sniLearning) sweepWithAfterSnapshot(now time.Time, afterSnapshot func()) {
 	if s == nil || !s.enabled {
 		return
-	}
-	type addrOp struct {
-		addr     [4]uint32
-		merged   bpfDomainRouting
-		hasOwner bool
 	}
 	s.trackerMu.Lock()
 	var affected map[[4]uint32]struct{}
@@ -438,55 +483,40 @@ func (s *sniLearning) sweep(now time.Time) {
 			affected[addr] = struct{}{}
 		}
 	}
-	if len(affected) == 0 {
-		s.trackerMu.Unlock()
-		return
-	}
-	ops := make([]addrOp, 0, len(affected))
+	addresses := make([][4]uint32, 0, len(affected))
 	for addr := range affected {
-		op := addrOp{addr: addr}
-		if _, ok := s.ips[addr]; ok {
-			op.hasOwner = true
-			op.merged = s.mergedBitmapLocked(addr)
-		}
-		ops = append(ops, op)
+		addresses = append(addresses, addr)
 	}
 	s.trackerMu.Unlock()
+	if len(addresses) == 0 {
+		return
+	}
+	if afterSnapshot != nil {
+		afterSnapshot()
+	}
+	for _, addr := range addresses {
+		s.reconcileAddr(addr, s.policyEpoch, true)
+	}
+}
 
-	for _, op := range ops {
-		active := s.core.routingEpochSlot.Load()
-		for slot := range uint32(routingEpochSlotCount) {
-			s.core.domainRoutingProjectionMu[slot].Lock()
-			if !s.verifySlotLocked(active, s.policyEpoch) {
-				// This plane no longer routes: the epoch finalize path cleared its
-				// slot, and the other one is the successor's, whose projections of
-				// these IPs must survive. The tracker memory is final either way.
-				s.core.domainRoutingProjectionMu[slot].Unlock()
-				s.log.Debugf("SNI learning: sweep stopped, the routing epoch slot moved on")
-				return
-			}
-			if op.hasOwner && slot == active {
-				merged := op.merged
-				if !s.allowTerminal {
-					s.matcher.gateTerminalDomainBits(&merged)
-				}
-				if !isZeroDomainRoutingBitmap(merged) {
-					if err := s.writer().put(bpfRoutingEpochIp{Slot: slot, Addr: op.addr}, merged); err != nil {
-						s.log.Warnf("SNI learning: refresh sni_routing_map: %v", err)
-					} else {
-						s.mapWritten.Add(1)
-					}
-					s.core.domainRoutingProjectionMu[slot].Unlock()
-					continue
-				}
-			}
-			if err := s.writer().del(bpfRoutingEpochIp{Slot: slot, Addr: op.addr}); err != nil {
-				s.log.Warnf("SNI learning: sweep sni_routing_map: %v", err)
-			} else {
-				s.mapDeleted.Add(1)
-			}
-			s.core.domainRoutingProjectionMu[slot].Unlock()
-		}
+// reprojectActiveSlot rebuilds this plane's active slot after a datapath
+// rollback cleared it. Live owners remain authoritative; any entry whose gated
+// bitmap is now zero is removed by the same reconciliation. Owners whose TTL
+// elapsed while the rollback was in progress are expired first, so the rebuild
+// cannot resurrect knowledge the janitor would have retired.
+func (s *sniLearning) reprojectActiveSlot() {
+	if s == nil || !s.enabled {
+		return
+	}
+	s.sweep(time.Now())
+	s.trackerMu.Lock()
+	addresses := make([][4]uint32, 0, len(s.ips))
+	for addr := range s.ips {
+		addresses = append(addresses, addr)
+	}
+	s.trackerMu.Unlock()
+	for _, addr := range addresses {
+		s.reconcileAddr(addr, s.policyEpoch, false)
 	}
 }
 

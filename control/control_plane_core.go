@@ -218,6 +218,9 @@ type controlPlaneCore struct {
 	// (measured ~15% CPU under saturated UDP ingress). One immutable snapshot
 	// also keeps the slot and freshness metadata generation-consistent.
 	routingEpochActiveSlotCache atomic.Pointer[routingEpochActiveSlotSnapshot]
+	// routingEpochActiveSlotLookup overrides the kernel selector lookup in
+	// tests. Production leaves it nil.
+	routingEpochActiveSlotLookup func() (uint32, error)
 	// lpmTrieIndices holds the LPM array-map slot indices owned by this
 	// generation. Guarded by mu: Close deletes them, and
 	// buildRoutingKernspaceForSlot/ReplaceLpmIndices rewrite them under the

@@ -198,6 +198,37 @@ func (p routingEpochActiveSlotCachePublication) restore() {
 	}
 }
 
+// lookupActiveRoutingEpochSlot reads the kernel selector that names the live
+// routing epoch slot. It bypasses the observation cache.
+func (c *controlPlaneCore) lookupActiveRoutingEpochSlot() (uint32, error) {
+	if c == nil {
+		return 0, nil
+	}
+	if c.routingEpochActiveSlotLookup != nil {
+		return c.routingEpochActiveSlotLookup()
+	}
+	bpf := c.PeekBpf()
+	if !c.hasActiveRoutingEpochMap(bpf) {
+		return 0, nil
+	}
+	var slot uint32
+	if err := bpf.ActiveRoutingEpochMap.Lookup(uint32(0), &slot); err != nil {
+		return 0, fmt.Errorf("lookup active routing epoch slot: %w", err)
+	}
+	if !validRoutingEpochSlot(slot) {
+		return 0, fmt.Errorf("active routing epoch slot %d is invalid", slot)
+	}
+	return slot, nil
+}
+
+// readActiveRoutingEpochSlotFresh reads the active slot without consulting the
+// short-lived observation cache. Destructive checks such as SNI projection
+// retirement must use this: a cache can stay stale after another control-plane
+// generation publishes the selector.
+func (c *controlPlaneCore) readActiveRoutingEpochSlotFresh() (uint32, error) {
+	return c.lookupActiveRoutingEpochSlot()
+}
+
 func (c *controlPlaneCore) readActiveRoutingEpochSlot() (uint32, error) {
 	if c == nil {
 		return 0, nil
@@ -211,16 +242,9 @@ func (c *controlPlaneCore) readActiveRoutingEpochSlot() (uint32, error) {
 				return observed.slot, nil
 			}
 		}
-		bpf := c.PeekBpf()
-		if !c.hasActiveRoutingEpochMap(bpf) {
-			return 0, nil
-		}
-		var slot uint32
-		if err := bpf.ActiveRoutingEpochMap.Lookup(uint32(0), &slot); err != nil {
-			return 0, fmt.Errorf("lookup active routing epoch slot: %w", err)
-		}
-		if !validRoutingEpochSlot(slot) {
-			return 0, fmt.Errorf("active routing epoch slot %d is invalid", slot)
+		slot, err := c.lookupActiveRoutingEpochSlot()
+		if err != nil {
+			return 0, err
 		}
 		if observed != nil && observed.publishing {
 			// A selector update owns the cache token. Return the map result for

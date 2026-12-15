@@ -521,10 +521,17 @@ func (c *DnsController) forwardWithDialArg(parent context.Context, timeout time.
 			if ctx.Err() == context.DeadlineExceeded && commonerrors.IsClosedConnection(err) {
 				healthErr = context.DeadlineExceeded
 			}
-			// A shortened caller deadline is not the path's exchange budget.
+			// A shortened caller deadline is not the path's exchange budget:
+			// the expiry is local bookkeeping that says nothing about the
+			// upstream. It must not feed failure evidence, retire the cached
+			// forwarder, log a forward failure, or report the dialer
+			// unavailable. Only a full exchange budget (or a non-timeout
+			// failure) is attributable to the path.
 			var timeoutError interface{ Timeout() bool }
-			shortBudgetExpired := timeout < consts.DefaultDialTimeout && errors.As(healthErr, &timeoutError) && timeoutError.Timeout()
-			if parent.Err() == nil && !shortBudgetExpired && dnsForwardFailurePolicyFor(classifyDnsForwardError(healthErr)).countFailure {
+			if timeout < consts.DefaultDialTimeout && errors.As(healthErr, &timeoutError) && timeoutError.Timeout() {
+				return nil, nil, err
+			}
+			if parent.Err() == nil && dnsForwardFailurePolicyFor(classifyDnsForwardError(healthErr)).countFailure {
 				outcome = dnsUpstreamFailed
 			}
 			c.handleDnsForwardFailure(upstream, dialArg, key, entry, err)

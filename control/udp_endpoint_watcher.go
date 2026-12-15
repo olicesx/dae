@@ -306,10 +306,22 @@ func (ue *UdpEndpoint) startReadLoop() {
 		} else {
 			ue.markReplied(time.Now().UnixNano(), from)
 		}
-		// Dispatch reply asynchronously by transferring ownership of the current
-		// read buffer to the sender goroutine. This removes one per-packet copy
-		// from the hot reply path while keeping the same backpressure semantics.
-		reply := udpEndpointReply{data: buf[:n], from: from}
+		// Dispatch reply asynchronously. Normally this transfers ownership of the
+		// current read buffer to the sender goroutine, removing one per-packet
+		// copy from the hot reply path. After the fallback read buffer grew to
+		// the maximum datagram size, though, a small reply would otherwise pin
+		// the whole 64 KiB buffer until the sender drains it (queue depth 256).
+		// Hand small replies over as a right-sized copy and keep the enlarged
+		// buffer for the next read; replies with a large payload still transfer
+		// the read buffer zero-copy.
+		data := buf[:n]
+		transferred := true
+		if readSize > consts.EthernetMtu && n <= readSize/4 {
+			data = pool.Get(n)
+			copy(data, buf[:n])
+			transferred = false
+		}
+		reply := udpEndpointReply{data: data, from: from}
 		if replyCh == nil {
 			replyCh = make(chan *udpEndpointReply, udpEndpointReplyQueueSize)
 			senderStop = make(chan struct{})
@@ -319,7 +331,9 @@ func (ue *UdpEndpoint) startReadLoop() {
 		queued := takeUdpEndpointReply(reply.data, reply.from)
 		select {
 		case replyCh <- queued:
-			buf = pool.GetFullCap(readSize)
+			if transferred {
+				buf = pool.GetFullCap(readSize)
+			}
 		case <-senderStop:
 			recycleUdpEndpointReply(queued, false)
 			return

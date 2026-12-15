@@ -218,7 +218,6 @@ func seedConnState(t *testing.T, m *ebpf.Map, key bpfTuplesKey, lastSeenNs uint6
 	value := bpfConnState{LastSeenNs: lastSeenNs, State: state}
 	value.Meta.Data.HasRouting = 1
 	value.Meta.Data.Outbound = uint8(outbound)
-	value.Meta.Data.HasRouting = 1
 	if err := m.Update(&key, &value, ebpf.UpdateAny); err != nil {
 		t.Fatalf("seed conn state: %v", err)
 	}

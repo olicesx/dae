@@ -163,11 +163,15 @@ and at least one `domain` condition in the routing section; otherwise the
 feature stays inert. Disable with `sni_learning: false`.
 
 On top of the kernel-side projection, a destination IP with exactly one
-freshly learned domain also skips the sniff itself: the connection dials
-straight to the cached domain instead of waiting for a ClientHello parse.
-One connection per learned domain every 30 seconds still pays the real
-sniff, so the knowledge stays fresh, sibling domains sharing the IP turn
-the shortcut off again, and a domain whose routing resolves to
-direct/block is never adopted as a dial target. If a domain changes on a
-shared IP within that window the failure is a visible certificate
-mismatch that self-heals at the next sample.
+freshly learned domain also skips the sniff itself, but only where that
+name is inert for the connection: it neither becomes the dial target nor
+re-routes. That holds solely under `dial_mode: domain` while the name has
+no DNS knowledge and has not been confirmed real by the bootstrap probe
+(the connection then dials by destination IP). Wherever a sniffed name
+would affect dialing or routing (`domain+`, `domain++`, a confirmed-real
+name under `domain`, and any connection punted to userspace for a
+re-route) the real sniff always runs: the cached name is not this
+connection's measured fact, and a sibling domain on a shared IP (CDN)
+that has not been sniffed yet must decide its own dial target from its
+own ClientHello. One connection per learned domain every 30 seconds still
+pays the real sniff, so the knowledge stays fresh.

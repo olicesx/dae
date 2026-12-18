@@ -30,8 +30,10 @@ func newTestSniConsultPlane(t *testing.T, dialMode consts.DialMode, matcher *Rou
 	}
 }
 
-// newTestSniConsultMatcher mirrors newTestSniMatcher but gives the direct
-// rule to pay.example so the D11b preview has a terminal verdict to catch.
+// newTestSniConsultMatcher mirrors newTestSniMatcher: a terminal domain
+// rule (pay.example -> direct) ahead of a group rule, so the consult and
+// dial-mode verdicts run against the same rule shapes the learning tests
+// use.
 func newTestSniConsultMatcher(t *testing.T) *RoutingMatcher {
 	t.Helper()
 	dm := domain_matcher.NewAhocorasickSlimtrie(logrus.New(), consts.MaxMatchSetLen)
@@ -73,22 +75,25 @@ func consultPlaneWithLearning(t *testing.T, dialMode consts.DialMode) (*ControlP
 }
 
 func TestSniConsultMatrix(t *testing.T) {
-	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_DomainCao)
+	// dial_mode=domain with an unknown cached name: the name is inert (the
+	// connection dials by IP and does not re-route), so the consult may skip
+	// the sniff. This is the only shape in which adoption is still allowed.
+	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_Domain)
 	addr := testAddr(t, "2001:db8::20")
 	src := netip.AddrPortFrom(addr, 40000)
 	dst := netip.AddrPortFrom(addr, 443)
-	result := &bpfRoutingResult{Outbound: uint8(consts.OutboundControlPlaneRouting)}
+	result := &bpfRoutingResult{Outbound: uint8(testSniGroupOutbound)}
 	now := time.Now()
 
 	// No owner: plain miss, no counter movement.
 	if _, ok := plane.SniConsultDomain(result, src, dst, now); ok {
 		t.Fatal("consult must miss with no owners")
 	}
-	if got := s.Stats(); got.ConsultHit != 0 || got.ConsultAmbig != 0 || got.ConsultStale != 0 {
+	if got := s.Stats(); got.ConsultHit != 0 || got.ConsultAmbig != 0 || got.ConsultStale != 0 || got.ConsultGate != 0 {
 		t.Fatalf("counters moved on a plain miss: %+v", got)
 	}
 
-	// Single fresh owner: adopt (the domain routes to a group, gate passes).
+	// Single fresh owner: adopt.
 	learnAt(t, s, addr, "a.group.example")
 	now = time.Now()
 	if domain, ok := plane.SniConsultDomain(result, src, dst, now); !ok || domain != "a.group.example" {
@@ -119,11 +124,11 @@ func TestSniConsultMatrix(t *testing.T) {
 }
 
 func TestSniConsultSamplingRefresh(t *testing.T) {
-	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_DomainCao)
+	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_Domain)
 	addr := testAddr(t, "2001:db8::21")
 	src := netip.AddrPortFrom(addr, 40000)
 	dst := netip.AddrPortFrom(addr, 443)
-	result := &bpfRoutingResult{Outbound: uint8(consts.OutboundControlPlaneRouting)}
+	result := &bpfRoutingResult{Outbound: uint8(testSniGroupOutbound)}
 
 	learnAt(t, s, addr, "a.group.example")
 	verified := time.Now()
@@ -144,40 +149,47 @@ func TestSniConsultSamplingRefresh(t *testing.T) {
 	}
 }
 
-func TestSniConsultGateRejectsTerminalOutbound(t *testing.T) {
-	// dial_mode=domain++ and the learned domain's rules resolve to direct:
-	// the preview must refuse the adoption so the real sniff decides.
-	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_DomainCao)
-	addr := testAddr(t, "2001:db8::22")
-	src := netip.AddrPortFrom(addr, 40000)
-	dst := netip.AddrPortFrom(addr, 443)
-	result := &bpfRoutingResult{Outbound: uint8(consts.OutboundControlPlaneRouting)}
+func TestSniConsultRefusesDialTargetOrReroute(t *testing.T) {
+	// The cached name is not this connection's measured fact: an IP with one
+	// learned owner may serve sibling domains that were never sniffed, and
+	// the next sampled real sniff is up to sniConsultVerifyInterval away.
+	// Wherever the name could become the dial target or reach the userspace
+	// matcher, the connection must pay the real sniff instead, so a sibling
+	// is never dialed as the learned name.
+	cases := []struct {
+		name     string
+		mode     consts.DialMode
+		outbound consts.OutboundIndex
+		real     bool
+	}{
+		{"domain+ dials the cached name", consts.DialMode_DomainPlus, testSniGroupOutbound, false},
+		{"domain++ re-routes by the cached name", consts.DialMode_DomainCao, testSniGroupOutbound, false},
+		{"domain dials a confirmed-real cached name", consts.DialMode_Domain, testSniGroupOutbound, true},
+		{"punted flow re-routes in every dial mode", consts.DialMode_Domain, consts.OutboundControlPlaneRouting, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plane, s, _ := consultPlaneWithLearning(t, tc.mode)
+			addr := testAddr(t, "2001:db8::22")
+			if tc.real {
+				plane.muRealDomainSet.Lock()
+				if plane.realDomainSet == nil {
+					plane.realDomainSet = make(map[string]struct{})
+				}
+				plane.realDomainSet["a.group.example"] = struct{}{}
+				plane.muRealDomainSet.Unlock()
+			}
+			learnAt(t, s, addr, "a.group.example")
 
-	learnAt(t, s, addr, "a.pay.example")
-	if _, ok := plane.SniConsultDomain(result, src, dst, time.Now()); ok {
-		t.Fatal("gate must reject a cached domain that routes to direct")
-	}
-	if got := s.Stats().ConsultGate; got != 1 {
-		t.Fatalf("consultGate = %d, want 1", got)
-	}
-	if got := s.Stats().ConsultHit; got != 0 {
-		t.Fatalf("consultHit = %d, want 0 after a gate rejection", got)
-	}
-}
-
-func TestSniConsultDomainPlusSkipsPreview(t *testing.T) {
-	// domain+ never re-routes through the userspace matcher, so the cached
-	// domain has no path to a terminal verdict and no preview is needed.
-	plane, s, _ := consultPlaneWithLearning(t, consts.DialMode_DomainPlus)
-	addr := testAddr(t, "2001:db8::23")
-	result := &bpfRoutingResult{Outbound: uint8(testSniGroupOutbound)}
-
-	learnAt(t, s, addr, "a.pay.example")
-	if domain, ok := plane.SniConsultDomain(result, netip.AddrPortFrom(addr, 40000), netip.AddrPortFrom(addr, 443), time.Now()); !ok || domain != "a.pay.example" {
-		t.Fatalf("domain+ consult = (%q, %v), want adopt without preview", domain, ok)
-	}
-	if got := s.Stats().ConsultGate; got != 0 {
-		t.Fatalf("consultGate = %d, want 0 in domain+ mode", got)
+			src := netip.AddrPortFrom(addr, 40000)
+			dst := netip.AddrPortFrom(addr, 443)
+			if domain, ok := plane.SniConsultDomain(&bpfRoutingResult{Outbound: uint8(tc.outbound)}, src, dst, time.Now()); ok {
+				t.Fatalf("consult adopted %q; want a refusal so the real sniff decides", domain)
+			}
+			if got := s.Stats(); got.ConsultGate != 1 || got.ConsultHit != 0 {
+				t.Fatalf("stats = %+v, want one gate refusal and no adoption", got)
+			}
+		})
 	}
 }
 

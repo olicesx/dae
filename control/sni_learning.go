@@ -558,11 +558,14 @@ func (s *sniLearning) Stats() SniLearningStats {
 }
 
 // consultDialDomain returns the cached dial domain for a destination IP
-// when it is safe to skip sniffing (P2). Safe means: exactly one live owner
+// when the tracker allows skipping the sniff (P2): exactly one live owner
 // (ambiguity guard — with several owners any choice can mis-dial), and its
 // last true sniff is fresh within sniConsultVerifyInterval (sampling — the
 // stale case returns miss so THIS connection pays the real sniff and
-// refreshes the knowledge).
+// refreshes the knowledge). These are only the tracker conditions: one
+// learned owner does not prove the IP serves no other domain, so
+// SniConsultDomain additionally refuses the name wherever it could become
+// the dial target or a routing key.
 func (s *sniLearning) consultDialDomain(dst netip.Addr, now time.Time) (domain string, ok bool) {
 	if s == nil || !s.enabled {
 		return "", false
@@ -610,13 +613,17 @@ func (s *sniLearning) LearnSniffed(addr netip.Addr, domain string, proto sniffin
 // SniConsultDomain is the P2 consult entry the TCP path calls before the
 // sniff decision: it returns the cached dial domain for dst when sniffing
 // may be skipped entirely. Beyond the tracker guards (single live owner,
-// fresh sample) it runs the D11b preview: the cached domain is not this
-// connection's measured fact, and under a rerouting dial mode it would
-// reach the userspace matcher via chooseProxyDialer; a preview verdict of
-// direct or block refuses the adoption so the connection falls back to a
-// real sniff whose own domain decides. The preview shares
-// resolveDomainDialMode and the same routingResult facts with the real
-// call, so the two verdicts cannot drift apart.
+// fresh sample) the cached name must be inert for this connection. It is
+// not this connection's measured fact, and an IP with one learned owner
+// may still serve sibling domains that were never sniffed: the ambiguity
+// guard only knows owners it has already seen, so a sibling arriving
+// before the next sampled sniff would be dialed as the learned name.
+// The consult is therefore refused whenever the name could become this
+// connection's dial target or reach the userspace matcher (a re-routing
+// dial mode, or the punt outbound, which chooseProxyDialer re-routes
+// unconditionally); such a connection pays the real sniff and its own
+// domain decides. The verdict shares resolveDomainDialMode with the
+// production call, so the two cannot drift apart.
 func (c *ControlPlane) SniConsultDomain(routingResult *bpfRoutingResult, src, dst netip.AddrPort, now time.Time) (string, bool) {
 	if c == nil || c.sniLearning == nil {
 		return "", false
@@ -625,29 +632,11 @@ func (c *ControlPlane) SniConsultDomain(routingResult *bpfRoutingResult, src, ds
 	if !ok {
 		return "", false
 	}
-	// Mirror chooseProxyDialer exactly: the userspace matcher is consulted
-	// when the original outbound is the punt outbound (unconditionally,
-	// dial.go re-routes every punted flow) or when the dial mode re-routes
-	// this domain. Preview that call with the same facts and refuse the
-	// adoption on a terminal verdict.
 	outbound := consts.OutboundIndex(routingResult.Outbound)
-	wouldConsultMatcher := outbound == consts.OutboundControlPlaneRouting
-	if !wouldConsultMatcher {
-		_, wouldConsultMatcher = c.resolveDomainDialMode(outbound, dst, domain, false)
-	}
-	if wouldConsultMatcher {
-		facts := &bpfRoutingResult{
-			Mark:     routingResult.Mark,
-			Mac:      routingResult.Mac,
-			Outbound: routingResult.Outbound,
-			Pname:    routingResult.Pname,
-			Dscp:     routingResult.Dscp,
-		}
-		if verdict, _, _, err := c.Route(src, dst, domain, consts.L4ProtoType_TCP, facts); err == nil &&
-			(verdict == consts.OutboundDirect || verdict == consts.OutboundBlock) {
-			c.sniLearning.consultGate.Add(1)
-			return "", false
-		}
+	dialDomain, wouldReroute := c.resolveDomainDialMode(outbound, dst, domain, false)
+	if dialDomain || wouldReroute || outbound == consts.OutboundControlPlaneRouting {
+		c.sniLearning.consultGate.Add(1)
+		return "", false
 	}
 	c.sniLearning.consultHit.Add(1)
 	if c.log.IsLevelEnabled(logrus.TraceLevel) {

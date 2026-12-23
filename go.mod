@@ -281,4 +281,4 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // dae's gather/steady relay path can trust it, while a partial frame under
 // shadowsocks, shadowsocks_2022, vmess, or framing-phase Vision no longer
 // appears readable.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261215120059-f79cd493815b
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261223152708-70e34a2ac0b1

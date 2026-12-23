@@ -2652,7 +2652,7 @@ routing_generation_matches(const struct conn_state *state,
 // connection), bit 1 = FIN || RST.
 static __noinline struct conn_state *
 __mark_tcp_seen(struct tuples_key *key, bool is_wan_ingress_direction,
-		__u8 tcp_flags, struct conntrack_args *args)
+		__u8 tcp_flags, struct conntrack_args *args, bool create)
 {
 	struct conntrack_args empty_args = {};
 
@@ -2772,8 +2772,11 @@ __mark_tcp_seen(struct tuples_key *key, bool is_wan_ingress_direction,
 		return state;
 	}
 
-	// Only create new entry on SYN (new connection)
-	if (new_conn_syn) {
+	// Only the caller that owns the forward direction may create state on a
+	// pure SYN. Reverse-direction refreshes (WAN-ingress and LAN-egress
+	// reverse-side packets) must never allocate from the outside: a spoofed
+	// WAN SYN would otherwise be able to fill conn_state_map.
+	if (new_conn_syn && create) {
 		bool has_rt = !!(args->flags & CT_ARGS_HAS_ROUTING);
 		struct conn_state new_state = {};
 
@@ -2836,7 +2839,7 @@ mark_tcp_seen(struct tuples_key *key, const struct tcphdr *tcph,
 	      bool is_wan_ingress_direction,
 	      __u8 *outbound, __u32 *mark, __u8 *must, __u8 *mac,
 	      __u8 dscp, const char *pname, __u32 pid,
-	      __u8 routing_epoch_slot)
+	      __u8 routing_epoch_slot, bool create)
 {
 	if (conntrack_args_are_empty(outbound, mark, must, mac, dscp, pname, pid,
 				     routing_epoch_slot)) {
@@ -2848,7 +2851,7 @@ mark_tcp_seen(struct tuples_key *key, const struct tcphdr *tcph,
 		if (flags & (TCPH_FIN | TCPH_RST))
 			tcp_flags |= 2;
 		return __mark_tcp_seen(key, is_wan_ingress_direction, tcp_flags,
-				       NULL);
+				       NULL, create);
 	}
 
 	__u32 zero = 0;
@@ -2867,7 +2870,8 @@ mark_tcp_seen(struct tuples_key *key, const struct tcphdr *tcph,
 		tcp_flags |= 1;
 	if (flags & (TCPH_FIN | TCPH_RST))
 		tcp_flags |= 2;
-	return __mark_tcp_seen(key, is_wan_ingress_direction, tcp_flags, args);
+	return __mark_tcp_seen(key, is_wan_ingress_direction, tcp_flags, args,
+				 create);
 }
 
 static __always_inline bool is_new_tcp_connection(const struct tcphdr *tcph)
@@ -2897,7 +2901,7 @@ tproxy_lan_egress_refresh(struct tuples *tuples, const struct tcphdr *tcph,
 		// janitor backstop expires.
 		mark_tcp_seen(&reversed_tuples_key, tcph, true,
 			      NULL, NULL, NULL, NULL,
-			      0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN);
+			      0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN, false);
 	} else if (l4proto == IPPROTO_UDP) {
 		if (udph->source == bpf_htons(53) || udph->dest == bpf_htons(53))
 			return DAE_TC_CONTINUE;
@@ -2935,7 +2939,7 @@ do_tproxy_lan_egress(struct __sk_buff *skb, __u32 link_h_len,
 			return TC_ACT_SHOT;
 		}
 		report_parse_passthrough(ret);
-		return TC_ACT_OK;
+		return DAE_TC_CONTINUE;
 	}
 
 	if (skb->ingress_ifindex == NOWHERE_IFINDEX &&  // Only drop NDP_REDIRECT packets from localhost
@@ -3039,7 +3043,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		tcp_state = mark_tcp_seen(&pkt->tuples.five, &pkt->tcph, false,
 					  NULL, NULL, NULL, NULL,
 					  0, NULL, 0,
-					  ROUTING_EPOCH_SLOT_UNKNOWN);
+					  ROUTING_EPOCH_SLOT_UNKNOWN, true);
 		/* No cached state for an established packet: keep the historical
 		 * passthrough behavior instead of recomputing routing, and count
 		 * it (P2-30) without warning per event. This is what every
@@ -3051,7 +3055,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		 */
 		if (!tcp_state) {
 			bump_stat(BPF_STATS_STATELESS_TCP_PASSTHROUGH);
-			return TC_ACT_OK;
+			return DAE_TC_CONTINUE;
 		}
 
 		/* Compatibility restore for 030902f behavior and align with WAN
@@ -3061,7 +3065,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		if (!tcp_state->meta.data.has_routing) {
 			/* No cache: keep historical direct-pass semantics (e.g.
 			 * single-arm / reply-path traffic). */
-			return TC_ACT_OK;
+			return DAE_TC_CONTINUE;
 		}
 
 		// Load routing from the conn_state we already looked up
@@ -3071,7 +3075,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		if (outbound == OUTBOUND_DIRECT) {
 			skb->mark = mark;
 			tcp_state->direct_passthrough = 1;
-			return TC_ACT_OK;
+			return DAE_TC_CONTINUE;
 		}
 		if (unlikely(outbound == OUTBOUND_BLOCK))
 			return TC_ACT_SHOT;
@@ -3094,7 +3098,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		tcp_state = mark_tcp_seen(&pkt->tuples.five, &pkt->tcph, false,
 					  NULL, NULL, NULL, NULL,
 					  pkt->tuples.dscp, NULL, 0,
-					  ROUTING_EPOCH_SLOT_UNKNOWN);
+					  ROUTING_EPOCH_SLOT_UNKNOWN, true);
 		route_flag[0] = L4ProtoType_TCP;
 	} else {
 		if (!is_short_lived_udp_traffic(&pkt->tuples.five)) {
@@ -3105,7 +3109,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 				ROUTING_EPOCH_SLOT_UNKNOWN, &udp_state_status);
 			if (udp_state && udp_state->is_wan_ingress_direction) {
 				// Replay (outbound) of an inbound flow => direct.
-				return TC_ACT_OK;
+				return DAE_TC_CONTINUE;
 			}
 
 			// Fast path: Use cached routing if available
@@ -3190,7 +3194,7 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 #if defined(__DEBUG_ROUTING) || defined(__PRINT_ROUTING_RESULT)
 				bpf_printk("udp(lan): local socket bound to the destination, pass through");
 #endif
-				return TC_ACT_OK;
+				return DAE_TC_CONTINUE;
 			}
 			bpf_sk_release(sk);
 		}
@@ -3312,8 +3316,9 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 
 direct:
 	/* Every UDP pass-through and the TCP-SYN pass-throughs (including the
-	 * map-full fallback) reach this label. */
-	return TC_ACT_OK;
+	 * map-full fallback) reach this label. Continue the TCX chain so later
+	 * programs still see direct traffic, exactly like the WAN-egress role. */
+	return DAE_TC_CONTINUE;
 
 block:
 	return TC_ACT_SHOT;
@@ -3342,7 +3347,7 @@ static __noinline int do_tproxy_lan_ingress(struct __sk_buff *skb, __u32 link_h_
 			return TC_ACT_SHOT;
 		}
 		report_parse_passthrough(ret);
-		return TC_ACT_OK;
+		return DAE_TC_CONTINUE;
 	}
 
 	return tproxy_lan_ingress_role(skb, link_h_len, pkt);
@@ -3424,7 +3429,7 @@ tproxy_wan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		mark_tcp_seen(&reversed_tuples_key, &pkt->tcph, true,
 			      NULL, NULL, NULL, NULL,
 			      0, NULL, 0,
-			      ROUTING_EPOCH_SLOT_UNKNOWN);
+			      ROUTING_EPOCH_SLOT_UNKNOWN, false);
 	} else if (pkt->l4proto == IPPROTO_UDP) {
 		struct tuples_key reversed_tuples_key;
 		__u8 state_status = UDP_CONN_STATE_STATUS_UNAVAILABLE;
@@ -3474,7 +3479,7 @@ static __noinline int do_tproxy_wan_ingress(struct __sk_buff *skb, __u32 link_h_
 			return TC_ACT_SHOT;
 		}
 		report_parse_passthrough(ret);
-		return TC_ACT_OK;
+		return DAE_TC_CONTINUE;
 	}
 
 	return tproxy_wan_ingress_role(skb, link_h_len, pkt);
@@ -3667,7 +3672,7 @@ do_tproxy_wan_egress_tcp(struct __sk_buff *skb, __u32 link_h_len,
 		struct conn_state *tcp_conn = mark_tcp_seen(
 			&tuples->five, tcph, false, outbound_ptr, mark_ptr,
 			must_ptr, scratch->mac, dscp, pname_str, pid_val,
-			routing_epoch_slot);
+			routing_epoch_slot, true);
 
 		if (!tcp_conn) {
 			if (outbound == OUTBOUND_DIRECT && mark == 0) {
@@ -3700,7 +3705,7 @@ do_tproxy_wan_egress_tcp(struct __sk_buff *skb, __u32 link_h_len,
 		struct conn_state *tcp_conn = mark_tcp_seen(
 			&tuples->five, tcph, false,
 			NULL, NULL, NULL, NULL,
-			0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN);
+			0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN, true);
 
 		if (!tcp_conn) {
 			/* No conn state for an established TCP packet: this is

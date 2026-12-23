@@ -624,7 +624,7 @@ int testsetup_tcp_non_syn_mark_restore(struct __sk_buff *skb)
 SEC("tc/check/tcp_non_syn_mark_restore")
 int testcheck_tcp_non_syn_mark_restore(struct __sk_buff *skb)
 {
-	return check_status_and_mark(skb, TC_ACT_OK, TPROXY_MARK);
+	return check_status_and_mark(skb, DAE_TC_CONTINUE, TPROXY_MARK);
 }
 
 SEC("tc/pktgen/tcp_non_syn_cached_proxy_redirect")
@@ -687,7 +687,7 @@ int testsetup_tcp_non_syn_stateless_passthrough(struct __sk_buff *skb)
 SEC("tc/check/tcp_non_syn_stateless_passthrough")
 int testcheck_tcp_non_syn_stateless_passthrough(struct __sk_buff *skb)
 {
-	return check_status_and_mark(skb, TC_ACT_OK, 0);
+	return check_status_and_mark(skb, DAE_TC_CONTINUE, 0);
 }
 
 SEC("tc/pktgen/wan_egress_tcp_non_syn_cached_proxy_redirect")
@@ -1018,7 +1018,7 @@ int testsetup_tcp_pure_syn_preserves_live_state(struct __sk_buff *skb)
 	 * liveness must still be refreshed. */
 	cur_state = mark_tcp_seen(&key, &tcph, false, &outbound, &mark, &must,
 				  NULL, 0, NULL, 0,
-				  routing_epoch_slot_encode(0));
+				  routing_epoch_slot_encode(0), true);
 	if (!cur_state || !cur_state->meta.data.has_routing ||
 	    cur_state->state != TCP_STATE_ACTIVE)
 		return TC_ACT_SHOT;
@@ -1043,7 +1043,7 @@ int testsetup_tcp_pure_syn_preserves_live_state(struct __sk_buff *skb)
 		return TC_ACT_SHOT;
 	cur_state = mark_tcp_seen(&key, &tcph, false,
 				  NULL, NULL, NULL, NULL,
-				  0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN);
+				  0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN, true);
 	if (!cur_state)
 		return TC_ACT_SHOT;
 	if (ab_read_stat(BPF_STATS_SYN_REBIND_REJECTED) != before + 1)
@@ -1070,7 +1070,7 @@ int testsetup_tcp_pure_syn_preserves_live_state(struct __sk_buff *skb)
 		return TC_ACT_SHOT;
 	cur_state = mark_tcp_seen(&key, &tcph, false,
 				  NULL, NULL, NULL, NULL,
-				  0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN);
+				  0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN, true);
 	if (cur_state && cur_state->meta.data.has_routing)
 		return TC_ACT_SHOT;
 	if (ab_read_stat(BPF_STATS_REBIND_REROUTED_AFTER_EPOCH_CHANGE) !=
@@ -1735,7 +1735,7 @@ int testsetup_lan_ingress_udp_non_initial_fragment_passthrough(struct __sk_buff 
 SEC("tc/check/lan_ingress_udp_non_initial_fragment_passthrough")
 int testcheck_lan_ingress_udp_non_initial_fragment_passthrough(struct __sk_buff *skb)
 {
-	return check_status_and_mark(skb, TC_ACT_OK, 0);
+	return check_status_and_mark(skb, DAE_TC_CONTINUE, 0);
 }
 
 SEC("tc/pktgen/wan_egress_udp_non_initial_fragment_passthrough")
@@ -1786,7 +1786,7 @@ int testsetup_wan_egress_direct_mark_reroute(struct __sk_buff *skb)
 
 	if (!mark_tcp_seen(&key, &tcph, false,
 			   &outbound, &mark, &must, NULL,
-			   0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN))
+			   0, NULL, 0, ROUTING_EPOCH_SLOT_UNKNOWN, true))
 		return TC_ACT_SHOT;
 
 	return TC_ACT_OK;
@@ -3081,9 +3081,52 @@ ab_mark_syn(struct tuples_key *key, bool with_routing, __u8 outbound,
 	if (!with_routing)
 		return mark_tcp_seen(key, &tcp, false, NULL, NULL, NULL, NULL,
 				     0, NULL, 0,
-				     ROUTING_EPOCH_SLOT_UNKNOWN) ? 0 : 1;
+				     ROUTING_EPOCH_SLOT_UNKNOWN, true) ? 0 : 1;
 	return mark_tcp_seen(key, &tcp, false, &out, &mk, &must, NULL, 0, NULL,
-			     0, syn_epoch_slot) ? 0 : 1;
+			     0, syn_epoch_slot, true) ? 0 : 1;
+}
+
+/* A reverse-direction pure SYN is only a refresh. With no forward state it
+ * must not allocate conn_state: a WAN SYN flood would otherwise be able to fill
+ * the map from the outside. */
+SEC("tc/ab_test/unsolicited_tcp_wan_ingress")
+int test_ab_unsolicited_tcp_wan_ingress(struct __sk_buff *skb)
+{
+	struct tuples_key key = {};
+	struct tcphdr tcp = {};
+	struct conn_state *state;
+
+	(void)skb;
+	key.sip.u6_addr32[2] = bpf_htonl(0x0000ffff);
+	key.sip.u6_addr32[3] = bpf_htonl(IPV4(10, 0, 0, 3));
+	key.dip.u6_addr32[2] = bpf_htonl(0x0000ffff);
+	key.dip.u6_addr32[3] = bpf_htonl(IPV4(10, 0, 0, 4));
+	key.sport = bpf_htons(40004);
+	key.dport = bpf_htons(80);
+	key.l4proto = IPPROTO_TCP;
+
+	((__u8 *)&tcp)[12] = 5 << 4;
+	((__u8 *)&tcp)[13] = TCPH_SYN;
+	if (mark_tcp_seen(&key, &tcp, true, NULL, NULL, NULL, NULL, 0, NULL, 0,
+			  ROUTING_EPOCH_SLOT_UNKNOWN, false))
+		return 1;
+	state = bpf_map_lookup_elem(&conn_state_map, &key);
+	if (state)
+		return 2;
+
+	/* A live forward flow is refreshed, not replaced. */
+	if (ab_mark_syn(&key, true, OUTBOUND_USER_DEFINED_MIN, 0x11,
+			routing_epoch_slot_encode(0)))
+		return 3;
+	if (!mark_tcp_seen(&key, &tcp, true, NULL, NULL, NULL, NULL, 0, NULL, 0,
+			   ROUTING_EPOCH_SLOT_UNKNOWN, false))
+		return 4;
+	state = bpf_map_lookup_elem(&conn_state_map, &key);
+	if (!state || !state->meta.data.has_routing ||
+	    state->meta.data.outbound != OUTBOUND_USER_DEFINED_MIN ||
+	    state->meta.data.mark != 0x11)
+		return 5;
+	return 0;
 }
 
 /* P3-14: a same-tuple pure SYN must not rewrite a live ACTIVE flow's routing
@@ -3191,7 +3234,7 @@ int test_ab_syn_rebind_wan_ingress(struct __sk_buff *skb)
 	((__u8 *)&tcp)[13] = TCPH_SYN;
 	/* Reverse-direction refresh: no routing arguments, WAN-ingress flag. */
 	if (!mark_tcp_seen(&key, &tcp, true, NULL, NULL, NULL, NULL, 0, NULL, 0,
-			   ROUTING_EPOCH_SLOT_UNKNOWN))
+			   ROUTING_EPOCH_SLOT_UNKNOWN, false))
 		return 3;
 	state = bpf_map_lookup_elem(&conn_state_map, &key);
 	if (!state || !state->meta.data.has_routing ||
@@ -3571,7 +3614,7 @@ int test_ab_stateless_tcp_passthrough(struct __sk_buff *skb)
 		if (ab_build_ipv4_tcp(skb, IPV4(192, 168, 1, 1),
 				      IPV4(5, 5, 5, 5), 33333, 443, 5, TCPH_ACK, 0))
 			return 2;
-		if (do_tproxy_lan_ingress(skb, ETH_HLEN) != TC_ACT_OK)
+		if (do_tproxy_lan_ingress(skb, ETH_HLEN) != DAE_TC_CONTINUE)
 			return 3;
 	}
 	/* Counter exactness: one increment per packet, no more and no less. */
@@ -3654,7 +3697,7 @@ int test_ab_frag_tail_passthrough(struct __sk_buff *skb)
 		if (ab_build_ipv4_udp(skb, IPV4(192, 168, 2, 1),
 				      IPV4(9, 9, 9, 9), 34567, 4500, 1))
 			return 2;
-		if (do_tproxy_lan_ingress(skb, ETH_HLEN) != TC_ACT_OK)
+		if (do_tproxy_lan_ingress(skb, ETH_HLEN) != DAE_TC_CONTINUE)
 			return 3;
 	}
 	if (ab_read_stat(BPF_STATS_FRAG_TAIL_PASSED) !=
@@ -3710,7 +3753,7 @@ int test_ab_parse_return_code_split(struct __sk_buff *skb)
 			  IPV4(7, 7, 7, 7), 0, 8, &ip, &l4))
 		return 7;
 	before = ab_read_stat(BPF_STATS_PARSE_UNSUPPORTED_L4);
-	if (do_tproxy_lan_ingress(skb, ETH_HLEN) != TC_ACT_OK)
+	if (do_tproxy_lan_ingress(skb, ETH_HLEN) != DAE_TC_CONTINUE)
 		return 8;
 	if (ab_read_stat(BPF_STATS_PARSE_UNSUPPORTED_L4) != before + 1)
 		return 9;

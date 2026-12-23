@@ -124,6 +124,10 @@ func TestABRegression(t *testing.T) {
 		runAbCheckProgram(t, obj.TestAbUnsolicitedUdpWanIngress, "unsolicited UDP")
 	})
 
+	t.Run("unsolicited WAN-ingress TCP SYN creates no state", func(t *testing.T) {
+		runAbCheckProgram(t, obj.TestAbUnsolicitedTcpWanIngress, "unsolicited TCP")
+	})
+
 	t.Run("fragment tail is counted and forwarded", func(t *testing.T) {
 		runAbCheckProgram(t, obj.TestAbFragTailPassthrough, "fragment tail")
 	})
@@ -157,7 +161,7 @@ func TestABRegression(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LAN ingress program: %v", err)
 		}
-		if status != 0 {
+		if status != tcActContinue {
 			t.Fatalf("host-netns UDP listener bound to the destination was not passed through: status=%d", status)
 		}
 	})
@@ -203,6 +207,7 @@ func runAbCheckProgram(t *testing.T, prog *ebpf.Program, name string) {
 
 const (
 	tcActOK       uint32 = 0
+	tcActContinue uint32 = 0xffffffff // DAE_TC_CONTINUE (TC_ACT_UNSPEC) as returned to userspace
 	tcActShot     uint32 = 2
 	tcActRedirect uint32 = 7
 
@@ -283,8 +288,8 @@ func inFreshNetns(fn func() error) error {
 // destination address (NAT loopback); a wildcard-bound socket must not capture
 // traffic addressed elsewhere, and DNS must always reach the routing pass so the
 // router can punt it to the control plane. The runner installs a live proxy
-// fallback, so TC_ACT_OK means "passed through" and TC_ACT_REDIRECT means
-// "routed".
+// fallback, so TC_ACT_UNSPEC (0xffffffff as returned) means "passed through"
+// and TC_ACT_REDIRECT means "routed".
 func TestABLanIngressLocalServiceBypass(t *testing.T) {
 	obj := loadABRegressionObjects(t)
 	defer obj.Close()
@@ -309,7 +314,7 @@ func TestABLanIngressLocalServiceBypass(t *testing.T) {
 		{
 			name:    "service bound to the destination address keeps the NAT-loopback pass-through",
 			bind:    fmt.Sprintf("%s:%d", serviceAddr, servicePort),
-			program: obj.TestAbLanIngressUdpServiceLocalPktgen, wantStatus: tcActOK,
+			program: obj.TestAbLanIngressUdpServiceLocalPktgen, wantStatus: tcActContinue,
 		},
 		{
 			name:    "a wildcard-bound service does not swallow a remote destination",
@@ -343,7 +348,7 @@ func TestABLanIngressLocalServiceBypass(t *testing.T) {
 		{
 			name:    "an IPv6 service bound to the destination address keeps the NAT-loopback pass-through",
 			bind:    "[2001:db8:1::1]:54322",
-			program: obj.TestAbLanIngressUdp6ServiceLocalPktgen, wantStatus: tcActOK,
+			program: obj.TestAbLanIngressUdp6ServiceLocalPktgen, wantStatus: tcActContinue,
 		},
 		{
 			name:    "an IPv6 wildcard-bound service does not swallow a local destination",
@@ -365,19 +370,19 @@ func TestABLanIngressLocalServiceBypass(t *testing.T) {
 			name:    "a user block rule does not apply to a service bound to the destination address",
 			bind:    fmt.Sprintf("%s:%d", serviceAddr, servicePort),
 			program: obj.TestAbLanIngressUdpServiceLocalPktgen,
-			runner:  obj.TestAbLanIngressUdpLocalServiceBlockRunner, wantStatus: tcActOK,
+			runner:  obj.TestAbLanIngressUdpLocalServiceBlockRunner, wantStatus: tcActContinue,
 		},
 		{
 			name:    "the default direct fallback still delivers a wildcard-bound local service",
 			bind:    fmt.Sprintf("0.0.0.0:%d", servicePort),
 			program: obj.TestAbLanIngressUdpDirectFallbackPktgen,
-			runner:  obj.TestAbLanIngressUdpLocalServiceDirectRunner, wantStatus: tcActOK,
+			runner:  obj.TestAbLanIngressUdpLocalServiceDirectRunner, wantStatus: tcActContinue,
 		},
 		{
 			name:    "a must_direct rule still hands DNS to a wildcard-bound local resolver",
 			bind:    "0.0.0.0:53",
 			program: obj.TestAbLanIngressUdpDnsLocalPktgen,
-			runner:  obj.TestAbLanIngressUdpLocalServiceDirectRunner, wantStatus: tcActOK,
+			runner:  obj.TestAbLanIngressUdpLocalServiceDirectRunner, wantStatus: tcActContinue,
 		},
 	}
 

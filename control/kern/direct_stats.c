@@ -227,16 +227,17 @@ direct_stats_parse_tuple(struct __sk_buff *skb, __u32 l3_off,
 
 	if ((p[0] >> 4) == 4) {
 		struct iphdr *iph = (void *)p;
+		__u8 ihl = p[0] & 0x0f;
 
 		if ((void *)(iph + 1) > data_end)
 			return -1;
-		if (iph->ihl < 5)
+		if (ihl < 5)
 			return -1;
 		// Only the first fragment carries the L4 header.
 		if (iph->frag_off & bpf_htons(0x1fff))
 			return -1;
 		l4proto = iph->protocol;
-		l4_off = l3_off + iph->ihl * 4;
+		l4_off = l3_off + ihl * 4;
 
 		key->sip.u6_addr32[2] = bpf_htonl(0x0000ffff);
 		key->sip.u6_addr32[3] = iph->saddr;

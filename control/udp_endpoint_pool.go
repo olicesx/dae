@@ -69,9 +69,11 @@ type UdpEndpoint struct {
 	// window instead of one syscall per packet.
 	writeDeadlineArmedAtNano atomic.Int64
 
-	// hasReply indicates the upstream side has replied at least once.
-	// Before this flips true, the endpoint is still probing and must not
-	// use the normal sliding NAT lifetime.
+	// hasReply indicates the upstream side has replied at least once. Until it
+	// flips, the endpoint is still probing: the first upstream reply must come
+	// from a peer the client addressed (acceptsInitialReplyFrom), pending
+	// peers are remembered for that check, and a dialer-health invalidation
+	// retires an endpoint that never forwarded a packet.
 	hasReply atomic.Bool
 	// lastReplyNano records the last upstream reply and writesSinceReply the
 	// number of client datagrams sent since then. Together they are the
@@ -925,6 +927,13 @@ dialSuccess:
 	shard.poolLocked()[key] = ue
 	shard.mu.Unlock()
 	p.registerEndpoint(ue)
+	if ue.dead.Load() {
+		// The endpoint is reachable from the pool before this registration, so
+		// a concurrent lookup can close it first; Close's unregister then runs
+		// against empty indexes. Undo the registration instead of indexing a
+		// dead endpoint (and its transport watcher) for the transport lifetime.
+		p.unregisterEndpoint(ue)
+	}
 
 	// Receive UDP messages. Transports that own a packet receiver register
 	// synchronously and reuse the protocol's existing reader; everything else

@@ -97,12 +97,10 @@ func routingCacheOwnerEndpoint(flowDecision UdpFlowDecision) *UdpEndpoint {
 }
 
 // udpIngressTask is the pooled owned form of the per-packet ingress task
-// that used to be an escaping closure inside processPacket. Under saturated
-// UDP load the closure was ~200-300B allocated per packet (~20% of the
-// hot-path allocation profile); this structure captures the same variables
-// by value (they are per-packet locals that never change after submission,
-// so snapshotting is semantically identical) and is returned to the pool
-// when Run completes.
+// submitted to the task pool. It captures the per-packet locals by value
+// (they never change after submission, so snapshotting is semantically
+// identical) and is returned to the pool when Run completes. A closure would
+// have to allocate per packet on the ingress hot path.
 type udpIngressTask struct {
 	c            *ControlPlane
 	lConn        *net.UDPConn

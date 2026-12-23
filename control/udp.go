@@ -92,7 +92,6 @@ func tryRawUDPFallback(log *logrus.Logger, data []byte, from, realTo netip.AddrP
 
 var (
 	// DefaultNatTimeout is the default NAT timeout for UDP connections.
-	// Reduced from 3 minutes to 30 seconds for faster resource cleanup.
 	// Most DNS queries complete within seconds, and long-lived connections
 	// (like QUIC) can use longer timeouts via QuicNatTimeout.
 	DefaultNatTimeout = 30 * time.Second
@@ -223,7 +222,6 @@ func ChooseNatTimeout(data []byte, sniffDns bool) (dmsg *dnsmessage.Msg, timeout
 	if sniffDns {
 		var dnsmsg dnsmessage.Msg
 		if err := dnsmsg.Unpack(data); err == nil && !dnsmsg.Response && dnsmsg.Rcode == dnsmessage.RcodeSuccess {
-			// log.Printf("DEBUG: lookup %v", dnsmsg.Question[0].Name)
 			return &dnsmsg, DnsNatTimeout
 		}
 	}
@@ -310,7 +308,7 @@ func swapPinnedAnyfrom(slot **Anyfrom, next *Anyfrom) {
 func tryCachedResponseConn(
 	log *logrus.Logger,
 	data []byte,
-	realTo, writeAddr netip.AddrPort,
+	realTo, bindAddr, writeAddr netip.AddrPort,
 	soMark uint32,
 	traceEnabled, debugEnabled bool,
 	cacheKind string,
@@ -321,14 +319,17 @@ func tryCachedResponseConn(
 	if cached == nil {
 		return false
 	}
-	if cached.soMark != soMark {
+	if cached.soMark != soMark || (cached.lAddr.IsValid() && cached.lAddr != bindAddr) {
+		cachedMark, cachedBind := cached.soMark, cached.lAddr
 		clear(cached)
 		if debugEnabled {
 			log.WithFields(logrus.Fields{
 				"cache_kind":  cacheKind,
-				"cached_mark": cached.soMark,
+				"cached_mark": cachedMark,
 				"reply_mark":  soMark,
-			}).Debug("sendPkt: discarded cached socket with mismatched mark")
+				"cached_bind": cachedBind.String(),
+				"reply_bind":  bindAddr.String(),
+			}).Debug("sendPkt: discarded cached socket with mismatched mark or bind address")
 		}
 		return false
 	}
@@ -380,13 +381,13 @@ func sendPktWithResponseConnSlot(log *logrus.Logger, data []byte, from netip.Add
 	}
 
 	// Try cached socket first (for Symmetric NAT sessions)
-	if slot != nil && tryCachedResponseConn(log, data, realTo, writeAddr, soMark, traceEnabled, debugEnabled, "slot",
+	if slot != nil && tryCachedResponseConn(log, data, realTo, bindAddr, writeAddr, soMark, traceEnabled, debugEnabled, "slot",
 		func() *Anyfrom { return slot.Load() },
 		func(cached *Anyfrom) { slot.CompareAndSwap(cached, nil) }) {
 		return nil
 	}
 
-	if cache != nil && tryCachedResponseConn(log, data, realTo, writeAddr, soMark, traceEnabled, debugEnabled, "bind_addr",
+	if cache != nil && tryCachedResponseConn(log, data, realTo, bindAddr, writeAddr, soMark, traceEnabled, debugEnabled, "bind_addr",
 		func() *Anyfrom { return cache.CachedResponseConn(bindAddr) },
 		func(cached *Anyfrom) { cache.ClearCachedResponseConn(bindAddr, cached) }) {
 		return nil
@@ -1280,7 +1281,7 @@ getNew:
 	// A batched endpoint only queues the datagram inside WriteTo; the flush
 	// reports the real bytes and the health signal from the aggregator's
 	// reportFlushed. Counting here would meter datagrams that a later failed or
-	// never-run flush dropped, and mark the dialer healthy for them (P3-25).
+	// never-run flush dropped, and mark the dialer healthy for them.
 	batchOwnsAccounting := ue.sentReporter != nil
 
 	for packetIndex < len(payloads) {

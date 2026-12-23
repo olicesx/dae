@@ -17,8 +17,8 @@ import (
 const (
 	// UdpTaskQueueLength is the buffer size for each per-flow UDP task queue.
 	// QUIC sniff needs at most 3-5 ordered Initial packets; 128 is deliberately
-	// chosen as a safe ceiling that is still 25× larger than the typical sniff
-	// window but reduces per-flow channel allocation by 32× vs the old 4096.
+	// chosen as a ceiling that leaves headroom for those packets without making
+	// every flow queue a multi-kilobyte allocation.
 	UdpTaskQueueLength = 128
 	// UdpTaskQueueMaxOverflow keeps a hot flow bounded without blocking other
 	// flows. Once both tiers are full, new UDP work is dropped explicitly.

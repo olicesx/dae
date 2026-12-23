@@ -30,6 +30,10 @@ const ttlRefreshMinInterval = int64(200 * time.Millisecond)
 
 type Anyfrom struct {
 	*net.UDPConn
+	// lAddr is the pool key this socket was bound to. Callers that cache the
+	// socket per peer compare it against the address the reply must originate
+	// from, since a proxy-backed dialer may report a different reply source.
+	lAddr         netip.AddrPort
 	ttl           time.Duration
 	soMark        uint32
 	expiresAtNano atomic.Int64
@@ -321,10 +325,12 @@ func NewAnyfromPool() *AnyfromPool {
 	return p
 }
 
-// Reset clears all cached anyfrom connections.
-// Called on reload to prevent stale connections from using pre-reload routing state.
-// The creation lock prevents an already in-flight socket creation from being
-// published after its shard has been cleared. Uses two-phase deletion:
+// Reset clears all cached anyfrom connections. It is called during process
+// shutdown (ResetGlobalUdpState), not on reload: the pools are shared across
+// reload generations, so clearing them while the successor is live would
+// corrupt its UDP state. The creation lock prevents an already in-flight
+// socket creation from being published after its shard has been cleared. Uses
+// two-phase deletion:
 // 1. Collect all keys under lock
 // 2. Delete and close each entry
 func (p *AnyfromPool) Reset() {
@@ -464,6 +470,7 @@ func (p *AnyfromPool) createAnyfromSocket(lAddr netip.AddrPort, soMark uint32) (
 	uConn := pc.(*net.UDPConn)
 	af := &Anyfrom{
 		UDPConn: uConn,
+		lAddr:   lAddr,
 		ttl:     ttl,
 		soMark:  soMark,
 		gso:     isGSOSupported(uConn),

@@ -8,6 +8,7 @@ package control
 import (
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/daeuniverse/outbound/pool"
@@ -251,12 +252,13 @@ func (ue *UdpEndpoint) releaseCachedResponseConns() {
 	}
 }
 
-// udpEndpointReplyQueueSize is the buffer depth for the async reply dispatch
-// channel in UdpEndpoint.start(). This decouples the protocol-layer read loop
-// (which must drain the upstream ReceiveCh as fast as possible) from the
+// udpEndpointReplyQueueSize is the buffer depth for the per-endpoint async
+// reply channel (created by startTransportReceiver and startReadLoop and
+// drained by replySender). This decouples the upstream read path (which must
+// drain the protocol's receive channel as fast as possible) from the
 // potentially slower sendPkt path (Anyfrom bind, tproxy write). The value is
-// generous enough to absorb burst game server ticks without dropping, while
-// still bounded to avoid unbounded memory under pathological conditions.
+// generous enough to absorb burst server ticks without dropping, while still
+// bounded to avoid unbounded memory under pathological conditions.
 const udpEndpointReplyQueueSize = 256
 
 type udpEndpointReply struct {
@@ -281,33 +283,38 @@ var udpEndpointReplyObjects = sync.Pool{
 // still be draining a previous test's buffers, so reads and writes are
 // synchronized: an unsynchronized function variable is a data race by
 // construction, and the release path runs from goroutines the test does not
-// join.
-var udpEndpointReplyDataSeam = struct {
-	mu sync.RWMutex
-	fn func(data pool.PB)
-}{fn: func(data pool.PB) { data.Put() }}
+// join. The read side is lock-free because it runs for every released reply
+// buffer on the reply hot path.
+var udpEndpointReplyDataSeam atomic.Pointer[func(data pool.PB)]
 
 // putUdpEndpointReplyData releases a reply buffer through the current seam.
 // Call sites keep calling the seam by name, which the source contract pins.
 func putUdpEndpointReplyData(data pool.PB) {
-	udpEndpointReplyDataSeam.mu.RLock()
-	fn := udpEndpointReplyDataSeam.fn
-	udpEndpointReplyDataSeam.mu.RUnlock()
-	fn(data)
+	if fn := udpEndpointReplyDataSeam.Load(); fn != nil {
+		(*fn)(data)
+		return
+	}
+	data.Put()
 }
 
 // setPutUdpEndpointReplyData installs a test wrapper and returns the previous
 // one, so a test can restore it in Cleanup. A nil wrapper restores the
 // production release.
 func setPutUdpEndpointReplyData(fn func(data pool.PB)) func(data pool.PB) {
-	udpEndpointReplyDataSeam.mu.Lock()
-	defer udpEndpointReplyDataSeam.mu.Unlock()
-	old := udpEndpointReplyDataSeam.fn
-	if fn == nil {
-		fn = func(data pool.PB) { data.Put() }
+	old := udpEndpointReplyDataSeam.Load()
+	var oldFn func(data pool.PB)
+	if old != nil {
+		oldFn = *old
 	}
-	udpEndpointReplyDataSeam.fn = fn
-	return old
+	if fn == nil {
+		udpEndpointReplyDataSeam.Store(nil)
+	} else {
+		udpEndpointReplyDataSeam.Store(&fn)
+	}
+	if oldFn == nil {
+		return func(data pool.PB) { data.Put() }
+	}
+	return oldFn
 }
 
 func takeUdpEndpointReply(data pool.PB, from netip.AddrPort) *udpEndpointReply {

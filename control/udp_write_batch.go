@@ -149,15 +149,17 @@ func (a *udpWriteBatchAggregator) hasUnflushedFirst() bool {
 // the endpoint, whose Close re-enters this aggregator via writeBatch.Close,
 // and Go's mutex is not reentrant.
 //
-// Holding mu across the syscall is a deliberate final design, not an
-// oversight. The contention domain is one endpoint only: dae's per-flow FIFO
-// ingress (UdpTaskPool) funnels each endpoint's writes through its own convoy
-// sender, so there is a single producer goroutine in the steady state, and
-// the underlying socket serializes datagrams in-kernel anyway. Slot-swap or
-// copy-out variants would relocate that same serialization into an atomic
-// handshake (or pay an extra memcpy per packet) while adding tail latency for
-// cross-batch reordering — strictly worse here. Revisit only if a future
-// consumer feeds one aggregator from many goroutines.
+// Holding mu across the syscall is required for buffer lifetime: the items
+// point into a.buf, which Append may reuse only after WriteBatch returns. The
+// contention domain is one endpoint, but it is not single-producer: flow
+// queues are keyed by (Src, Dst) while a full-cone endpoint is keyed by Src
+// alone, so several per-flow convoy senders (one per peer) append to the same
+// aggregator. An Append that arrives while a transport write is blocked (for
+// example a TCP-backed relay until the write deadline) waits behind that write
+// and, if its own queue fills, the other peers of the same session can drop
+// work. A slot-swap variant would shorten that wait but needs a per-flush
+// buffer (or pool) and an explicit flush ordering, since two producers can
+// otherwise reorder their datagrams.
 func (a *udpWriteBatchAggregator) flush() {
 	a.mu.Lock()
 	// Reuse the items backing array instead of dropping it for GC: the next

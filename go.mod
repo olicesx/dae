@@ -135,7 +135,7 @@ require (
 // one packet per syscall and dropping GSO for the rest of the connection; the
 // 20 KiB batch buffer alone let hundreds of the short DATAGRAM packets of
 // UDP relay traffic into one send.
-replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261215115811-a6894d406f9a
+replace github.com/olicesx/quic-go => github.com/olicesx/quic-go v0.0.0-20261223225701-3cbbbe713fe5
 
 // github.com/olicesx/utls is refraction-networking/utls v1.8.2 plus the port of
 // Go crypto/tls commit 0d1836382fd0, the change the standard-library overlay

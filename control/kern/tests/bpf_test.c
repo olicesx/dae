@@ -3156,6 +3156,55 @@ int test_ab_syn_rebind_lock(struct __sk_buff *skb)
 	return 0;
 }
 
+/* A WAN-ingress pure SYN arrives from the server side of an existing flow and
+ * carries no routing decision of its own. It must not erase the live flow's
+ * routing (which would leave the flow without routing for the rest of its
+ * life); it only refreshes the entry. */
+SEC("tc/ab_test/syn_rebind_wan_ingress")
+int test_ab_syn_rebind_wan_ingress(struct __sk_buff *skb)
+{
+	struct tuples_key key = {};
+	struct tcphdr tcp = {};
+	struct conn_state *state;
+	__u64 before;
+
+	(void)skb;
+	key.sip.u6_addr32[2] = bpf_htonl(0x0000ffff);
+	key.sip.u6_addr32[3] = bpf_htonl(IPV4(10, 0, 0, 1));
+	key.dip.u6_addr32[2] = bpf_htonl(0x0000ffff);
+	key.dip.u6_addr32[3] = bpf_htonl(IPV4(10, 0, 0, 2));
+	key.sport = bpf_htons(40003);
+	key.dport = bpf_htons(80);
+	key.l4proto = IPPROTO_TCP;
+
+	/* A routed SYN opens the live flow. */
+	if (ab_mark_syn(&key, true, OUTBOUND_USER_DEFINED_MIN, 0x11,
+			routing_epoch_slot_encode(0)))
+		return 1;
+	state = bpf_map_lookup_elem(&conn_state_map, &key);
+	if (!state || !state->meta.data.has_routing)
+		return 2;
+	state->last_seen_ns = bpf_ktime_get_ns() - 10000000000ULL;
+	before = ab_read_stat(BPF_STATS_SYN_REBIND_REJECTED);
+
+	((__u8 *)&tcp)[12] = 5 << 4;
+	((__u8 *)&tcp)[13] = TCPH_SYN;
+	/* Reverse-direction refresh: no routing arguments, WAN-ingress flag. */
+	if (!mark_tcp_seen(&key, &tcp, true, NULL, NULL, NULL, NULL, 0, NULL, 0,
+			   ROUTING_EPOCH_SLOT_UNKNOWN))
+		return 3;
+	state = bpf_map_lookup_elem(&conn_state_map, &key);
+	if (!state || !state->meta.data.has_routing ||
+	    state->meta.data.outbound != OUTBOUND_USER_DEFINED_MIN ||
+	    state->meta.data.mark != 0x11)
+		return 4;
+	if (state->last_seen_ns <= bpf_ktime_get_ns() - 10000000000ULL)
+		return 5;
+	if (ab_read_stat(BPF_STATS_SYN_REBIND_REJECTED) != before + 1)
+		return 6;
+	return 0;
+}
+
 /* Builds the flow key used by the rebind probes below. */
 static __always_inline void
 ab_rebind_key(struct tuples_key *key, __u16 sport)

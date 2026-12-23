@@ -104,6 +104,10 @@ func TestABRegression(t *testing.T) {
 		runAbCheckProgram(t, obj.TestAbSynRebindEpochChange, "syn rebind epoch change")
 	})
 
+	t.Run("WAN-ingress SYN keeps a live flow's routing", func(t *testing.T) {
+		runAbCheckProgram(t, obj.TestAbSynRebindWanIngress, "syn rebind wan ingress")
+	})
+
 	t.Run("same-tuple SYN reroutes an entry written by another datapath", func(t *testing.T) {
 		runAbCheckProgram(t, obj.TestAbSynRebindGenerationChange, "syn rebind generation change")
 	})

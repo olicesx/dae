@@ -1171,8 +1171,13 @@ parse_transport_fast(struct __sk_buff *skb, __u32 link_h_len,
 	__builtin_memset(udph, 0, sizeof(struct udphdr));
 
 	// Pull 128 bytes: eth(14)+IP(20)+TCP(20)+options. Larger sizes hurt verifier.
+	// Pull no more than the packet actually has: the helper rejects a length
+	// above skb->len, so a fixed 128 would make every short frame (pure ACKs,
+	// DNS, QUIC Initial) fail here and take the slower load_bytes path.
 #define HEADER_PULL_SIZE 128
-	if (bpf_skb_pull_data(skb, HEADER_PULL_SIZE))
+	__u32 pull_len = skb->len < HEADER_PULL_SIZE ? skb->len : HEADER_PULL_SIZE;
+
+	if (bpf_skb_pull_data(skb, pull_len))
 		return -1;
 
 	data = (void *)(long)skb->data;
@@ -2686,10 +2691,23 @@ __mark_tcp_seen(struct tuples_key *key, bool is_wan_ingress_direction,
 	 * it, and an equivalent re-route lands on a byte-identical decision.
 	 */
 	if (state && new_conn_syn) {
-		if (state->state == TCP_STATE_ACTIVE &&
-		    state->meta.data.has_routing &&
-		    routing_generation_matches(state, args)) {
-			/* Same generation: the flow keeps its routing. */
+		/*
+		 * A reverse-direction (WAN-ingress) SYN is the server side of an
+		 * existing flow, never a connection initiator, and that call site
+		 * has no routing decision to compare against. Without this clause
+		 * the generation check below fails on its empty args and deletes a
+		 * live routed entry, after which the flow runs with has_routing=0
+		 * and bypasses policy for the rest of its life.
+		 */
+		bool keep_live_flow =
+			state->state == TCP_STATE_ACTIVE &&
+			state->meta.data.has_routing &&
+			((args->flags & CT_ARGS_HAS_ROUTING) ?
+				 routing_generation_matches(state, args) :
+				 is_wan_ingress_direction);
+		if (keep_live_flow) {
+			/* Same generation, or a reverse-direction refresh: the flow
+			 * keeps its routing. */
 			args->flags |= CT_ARGS_REBIND_LOCKED;
 			bump_stat(BPF_STATS_SYN_REBIND_REJECTED);
 			send_anomaly_event(EVENT_RATE.syn_rebind_key,
@@ -4038,9 +4056,12 @@ load_redirect_tuple_fast(struct __sk_buff *skb,
 	void *data, *data_end;
 
 	// Pull header data to linear region for direct access.
-	// 128 bytes is enough for: ethhdr(14) + iphdr(40) + addresses.
+	// 128 bytes is enough for: ethhdr(14) + iphdr(40) + addresses. Clamp to
+	// skb->len because the helper refuses a length above it.
 #define REDIRECT_PULL_SIZE 128
-	if (bpf_skb_pull_data(skb, REDIRECT_PULL_SIZE))
+	__u32 pull_len = skb->len < REDIRECT_PULL_SIZE ? skb->len : REDIRECT_PULL_SIZE;
+
+	if (bpf_skb_pull_data(skb, pull_len))
 		return LOAD_REDIRECT_TUPLE_FALLBACK;
 
 	data = (void *)(long)skb->data;

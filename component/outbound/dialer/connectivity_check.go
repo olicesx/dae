@@ -1518,10 +1518,9 @@ func (d *Dialer) markAvailable(typ *NetworkType, latency time.Duration) (collect
 	d.attachBorrowedUdpFanOutLocked(typ, &update)
 	d.collectionFineMu.Unlock()
 
-	// Notify about health check success.
-	// isRevival is true if we were dead.
-	// We no longer trigger recovery detection for explicit resuscitation probes on already-alive nodes
-	// to prevent "self-punishment" (unnecessary level increments).
+	// Notify about health check success. isRevival is true if we were dead.
+	// Recovery detection runs only on a true revival; an explicit resuscitation
+	// probe on an already-alive node must not increment the backoff level.
 	isRevival := !wasAlive && nowAlive
 	d.NotifyHealthCheckResult(typ, true, isRevival)
 	if isRevival {
@@ -1675,7 +1674,7 @@ func (d *Dialer) ReportAvailableTransactional(typ *NetworkType) {
 	// A successful forward is proof of life: it must reset the consecutive
 	// strike counters exactly like a passing probe does, or three sporadic
 	// failures inside one probe interval evict a healthy node on strikes
-	// alone (the successes were previously invisible to the counters).
+	// alone.
 	d.failCount[typ.Index()] = 0
 	d.trafficFailCount[typ.Index()].Store(0)
 	cleared := collection.evidence.evicted && !collection.evidence.shouldEvict()

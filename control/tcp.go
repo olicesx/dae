@@ -83,8 +83,8 @@ func buildTCPLinkLogFields(res *proxyDialResult, dialParam *proxyDialParam, dst 
 	return fields
 }
 
-// isOffloadGloballyDisabledReason checks if the offload reason is a globally
-// disabled reason (e.g., "platform unsupported").
+// isOffloadGloballyDisabledReason reports whether the reason disables
+// offload for every connection rather than this one.
 func isOffloadGloballyDisabledReason(reason string) bool {
 	return reason == "platform unsupported"
 }
@@ -624,9 +624,8 @@ func readDnsMsgFromBufio(reader *bufio.Reader, timeout time.Duration, conn net.C
 }
 
 // readLargeDnsMsgFromBufio consumes one DNS frame that exceeds the reader's
-// peek window. Consuming is safe here because the caller is inside an
-// established DNS session: on any error the session closes, exactly as it did
-// before, but a valid large frame is now served instead of being dropped.
+// peek window. The caller is inside an established DNS session; any error
+// closes the session.
 func readLargeDnsMsgFromBufio(reader *bufio.Reader, length int) (*dnsmessage.Msg, int, error) {
 	if _, err := reader.Discard(2); err != nil {
 		return nil, 0, err

@@ -560,10 +560,8 @@ struct conn_state {
 	// without userspace: the LAN-ingress direct branch, or the WAN-egress
 	// direct branch for a local socket.
 	//
-	// Reserved: userspace does not read it any more. It used to drive the
-	// pass-through byte accounting, which now lives in userspace only (see the
-	// note where the accounting maps used to be), so the flag is kept as a
-	// debugging aid and to preserve the conn_state layout.
+	// Reserved: userspace does not read it. It is kept as a debugging aid
+	// and to preserve the conn_state layout.
 	//
 	// The download side at WAN ingress cannot recover this from the routing
 	// shape. Three cases must be told apart and only the first is a
@@ -657,15 +655,9 @@ static __always_inline void bump_stat(__u32 key)
 		__sync_fetch_and_add(counter, 1);
 }
 
-/* Pass-through accounting lives in userspace only.
- *
- * The datapath used to keep two maps here (a PERCPU byte counter and an LRU
- * index of pass-through flows) so /runtime could report kernel-forwarded bytes.
- * Both were paid for by every installation, including the ones that never enable
- * the API: the index cost about 12 MiB of memlock and one map update per packet
- * on the direct path. The figure is now scoped to visible traffic - the relay
- * counts payload bytes, and traffic the kernel forwards is not reported - which
- * keeps the datapath free of observation state. See docs/.../api.md.
+/* Pass-through accounting lives in userspace only. The datapath keeps no
+ * observation state for kernel-forwarded bytes: the relay counts payload bytes,
+ * and traffic the kernel forwards is not reported. See docs/.../api.md.
  */
 
 // Event rate-limit constants are owned by userspace and injected through the
@@ -734,9 +726,9 @@ enum dae_event_type {
 	DAE_EVENT_BLOCKED_ALIVE = 3, // Connection blocked (outbound not alive)
 	// A different publisher tried to steal a fresh reply binding (P1-8).
 	DAE_EVENT_REDIRECT_REBIND_REJECTED = 4,
-	// A pure SYN was refused rewrite of an ACTIVE flow's routing (P3-14).
+	// A pure SYN was refused rewrite of an ACTIVE flow's routing.
 	DAE_EVENT_SYN_REBIND_REJECTED = 5,
-	// Reserved, never emitted (P2-30): established TCP forwarded without a
+	// Reserved, never emitted: established TCP forwarded without a
 	// cached routing decision is the normal state of every pre-existing flow
 	// after a restart, so it is counted per packet
 	// (BPF_STATS_STATELESS_TCP_PASSTHROUGH) and summarised by userspace on the
@@ -1093,14 +1085,10 @@ report_parse_passthrough(int ret)
 {
 	if (ret == PARSE_FRAGMENT) {
 		/* Forwarding a non-initial fragment is the intended policy,
-		 * not an anomaly: only the counter is advanced here. The
-		 * per-event warning this used to emit shared one 1s budget
-		 * across every fragmenting flow in the datapath, so a
-		 * steadily fragmenting path logged one line per second
-		 * forever, while the tuple it carried said nothing the
-		 * operator could act on. Userspace reports the counter's
-		 * interval delta instead (see reportDatapathPassthroughSummary
-		 * in control/control_plane.go). */
+		 * not an anomaly: only the counter is advanced here. Userspace
+		 * reports the counter's interval delta (see
+		 * reportDatapathPassthroughSummary in control/control_plane.go)
+		 * instead of warning per event. */
 		bump_stat(BPF_STATS_FRAG_TAIL_PASSED);
 	} else if (ret == PARSE_UNSUPPORTED_L4) {
 		bump_stat(BPF_STATS_PARSE_UNSUPPORTED_L4);
@@ -1679,7 +1667,7 @@ struct {
 #define CT_ARGS_HAS_MAC      BIT(1)
 #define CT_ARGS_HAS_PNAME    BIT(2)
 /* Set by __mark_tcp_seen when a pure SYN reached a live ACTIVE flow and must
- * not rewrite its routing decision or reply binding (P3-14). */
+ * not rewrite its routing decision or reply binding. */
 #define CT_ARGS_REBIND_LOCKED BIT(3)
 
 struct conntrack_args {
@@ -2347,11 +2335,9 @@ publish_redirect_track_for_packet(struct __sk_buff *skb, __u32 link_h_len,
 	map_ret = bpf_map_update_elem(&redirect_track, &redirect_tuple,
 				      &redirect_entry, BPF_ANY);
 	if (map_ret) {
-		/* This used to be a bpf_printk, which the release build compiles
-		 * to nothing (see the __DEBUG guard at the top of this file), so a
-		 * saturated redirect_track silently lost the reply path. Count it
-		 * (userspace sizes the map from these keys) and emit a
-		 * rate-limited event instead. */
+		/* A saturated redirect_track would silently lose the reply path.
+		 * Count it (userspace sizes the map from these keys) and emit a
+		 * rate-limited event. */
 		if (map_ret == -E2BIG || map_ret == -ENOSPC)
 			bump_stat(BPF_STATS_REDIRECT_OVERFLOW);
 		else
@@ -2671,10 +2657,10 @@ __mark_tcp_seen(struct tuples_key *key, bool is_wan_ingress_direction,
 	 * FIN/RST was observed previously), drop it now so the new connection does
 	 * not inherit stale routing metadata.
 	 *
-	 * Exception (P3-14): an ACTIVE entry that carries a routing decision
+	 * Exception: an ACTIVE entry that carries a routing decision
 	 * belongs to a live flow, and a same-tuple pure SYN is then an illegal
 	 * mid-stream SYN that the kernel answers with a challenge ACK instead of
-	 * opening a connection. Deleting the entry there let a single spoofed SYN
+	 * opening a connection. Deleting the entry there would let a single spoofed SYN
 	 * re-route everything the flow sends afterwards — including its reply
 	 * binding — for the rest of the flow's life, because an ACTIVE entry with
 	 * routing metadata has no TTL to heal it. Refuse the rewrite instead:
@@ -2694,10 +2680,9 @@ __mark_tcp_seen(struct tuples_key *key, bool is_wan_ingress_direction,
 		/*
 		 * A reverse-direction (WAN-ingress) SYN is the server side of an
 		 * existing flow, never a connection initiator, and that call site
-		 * has no routing decision to compare against. Without this clause
-		 * the generation check below fails on its empty args and deletes a
-		 * live routed entry, after which the flow runs with has_routing=0
-		 * and bypasses policy for the rest of its life.
+		 * carries no routing decision. The refresh must preserve the
+		 * entry's routing instead of treating the empty args as a
+		 * generation mismatch.
 		 */
 		bool keep_live_flow =
 			state->state == TCP_STATE_ACTIVE &&
@@ -3058,13 +3043,10 @@ tproxy_lan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 			return DAE_TC_CONTINUE;
 		}
 
-		/* Compatibility restore for 030902f behavior and align with WAN
-		 * non-SYN session handling: reuse cached routing result for
-		 * established TCP packets.
-		 */
+		/* Reuse the cached routing result for established TCP packets. */
 		if (!tcp_state->meta.data.has_routing) {
-			/* No cache: keep historical direct-pass semantics (e.g.
-			 * single-arm / reply-path traffic). */
+			/* No cached routing: pass through directly (single-arm or
+			 * reply-path traffic). */
 			return DAE_TC_CONTINUE;
 		}
 
@@ -3444,8 +3426,7 @@ tproxy_wan_ingress_role(struct __sk_buff *skb, __u32 link_h_len,
 		 * entries over a 300s TTL is only ~218 new flows per second).
 		 * Rejecting it would also drop the is_wan_ingress_direction marker
 		 * that the wan_egress pass-through depends on (host-terminated UDP
-		 * services), so this is counted, not enforced. See fix-plan.md
-		 * decision A20. */
+		 * services), so this is counted, not enforced. */
 		mark_udp_seen_with_status(&reversed_tuples_key, true,
 					  NULL, NULL, NULL,
 					  NULL, 0, NULL, 0,
@@ -3521,10 +3502,8 @@ do_tproxy_wan_lan_ingress(struct __sk_buff *skb, __u32 link_h_len)
 			return TC_ACT_SHOT;
 		}
 		report_parse_passthrough(ret);
-		/* The wan_ingress role used to consume the packet first and
-		 * return TC_ACT_OK for an unclassifiable frame, which made the
-		 * dual-role hook stop before the lan_ingress role. Preserve
-		 * that forwarding decision. */
+		/* The WAN-ingress role consumes an unclassifiable frame so the
+		 * dual-role hook does not also run the LAN-ingress role on it. */
 		return TC_ACT_OK;
 	}
 

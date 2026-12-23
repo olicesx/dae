@@ -225,13 +225,12 @@ type dnsControllerStore struct {
 	lastReportedDroppedRetries   atomic.Uint64
 	lastReportedDroppedFailures  atomic.Uint64
 
-	// handleGate accounts for request handlers that entered through the
-	// active-plane dispatch. The publication RWMutex used to be held across
-	// whole DNS queries, which let one slow upstream head-of-line block a
-	// reload publish (and every new reader queued behind it). Dispatch now
-	// releases the lock immediately after admission; Close flips the gate
-	// shut and drains the counter before forwarders are torn down, which
-	// preserves the old lifetime guarantee for in-flight queries.
+	// handleGate accounts for request handlers admitted through the
+	// active-plane dispatch. Dispatch releases the publication lock after
+	// admission so one slow upstream cannot head-of-line block a reload
+	// publish; Close flips the gate shut and drains the counter before
+	// forwarders are torn down, preserving the lifetime guarantee for
+	// in-flight queries.
 	handleClosed   atomic.Bool
 	handleInflight atomic.Int64
 }

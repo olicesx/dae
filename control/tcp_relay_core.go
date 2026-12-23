@@ -131,8 +131,11 @@ func (c *relayCore) run(ctx context.Context) error {
 		})
 	}
 
-	// LIFO on return: close watchDone before canceling the derived context,
-	// so a normally completed relay doesn't close already-finished sockets.
+	// LIFO on return: close watchDone before canceling the derived context.
+	// This order is not what protects finished sockets: relayDone is set before
+	// return and the watchdog checks it before force-closing. Closing watchDone
+	// first only lets the watchdog observe the relay end before its context is
+	// canceled.
 	defer cancel()
 	defer close(watchDone)
 

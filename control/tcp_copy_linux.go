@@ -35,13 +35,12 @@ type relaySplicePipe struct {
 var relaySplicePipePool = make(chan *relaySplicePipe, relaySplicePipePoolLimit)
 
 func relayFastCopy(ctx context.Context, dst netproxy.Conn, src netproxy.Conn, record func(int64), onActive func(int64)) (int64, error) {
-	// shouldUseRelayFastPath guarantees both sides resolve to a *net.TCPConn.
-	// Bypass outer wrapper interfaces (*ConnSniffer, *prefixedConn) and operate
-	// on the raw socket pair directly: io.Copy on two *net.TCPConn invokes
-	// (*net.TCPConn).WriteTo → (*net.TCPConn).ReadFrom → splice(2) on Linux,
-	// eliminating userspace memcopy. Wrapped legs never reach this function
-	// (shouldUseRelayFastPath gates them out) and take the steady/slow relay
-	// paths in relayCopyEngine instead.
+	// shouldUseRelayFastPath admits a leg only when it resolves to a
+	// *net.TCPConn through unwrapRelayTransparentTCPConn. io.Copy on the
+	// unwrapped raw socket pair invokes (*net.TCPConn).WriteTo →
+	// (*net.TCPConn).ReadFrom → splice(2) on Linux, eliminating the userspace
+	// memcopy. Legs that do not resolve take the steady/slow relay paths in
+	// relayCopyEngine instead.
 	//
 	// Safety: tryRelayGatherWrite has already drained any userspace prefix via
 	// TakeRelayPrefix/TakeRelaySegments before this function is called, so the
@@ -319,11 +318,8 @@ func splicePipeToSocket(rawConn syscall.RawConn, pipeR int, maxBytes int) (int, 
 }
 
 func shouldUseRelayFastPath(dst netproxy.Conn, src netproxy.Conn) bool {
-	// Local connection splice restriction removed: splice(2) is now enabled for
-	// local-to-local connections. Modern kernel implementations optimize splice
-	// for loopback scenarios, providing zero-copy forwarding without the overhead
-	// previously observed in early versions. This aligns with industry best
-	// practices for local socket acceleration.
+	// Both legs must resolve to a *net.TCPConn; io.Copy then uses splice(2)
+	// on Linux.
 	return isRelayFastPathWhitelistedConn(dst) && isRelayFastPathWhitelistedConn(src)
 }
 

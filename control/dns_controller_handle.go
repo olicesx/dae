@@ -370,11 +370,11 @@ func (c *DnsController) reportDnsEvidenceSummary() {
 // interval delta plus lifetime totals, silent on an idle interval. Drops are
 // deliberately quiet per event (a Debug line in handleDnsForwardFailure),
 // because a single drained datagram says nothing about the node - but a
-// transport that drops systematically is exactly the condition that used to be
-// invisible: the query fails, no dialer health flag moves, and nothing is
-// logged above Debug. The retry counters make the difference between "the
-// transport dropped one datagram and the next query answered" and "every drop
-// became a client-visible failure".
+// transport that drops systematically would otherwise be invisible: the query
+// fails, no dialer health flag moves, and nothing is logged above Debug. The
+// retry counters make the difference between "the transport dropped one
+// datagram and the next query answered" and "every drop became a
+// client-visible failure".
 func (c *DnsController) reportDnsDroppedDatagramSummary() {
 	if c == nil || c.dnsControllerStore == nil || c.log == nil {
 		return

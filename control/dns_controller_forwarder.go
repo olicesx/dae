@@ -226,9 +226,7 @@ func dnsForwardFailurePolicyFor(class commonerrors.ErrorClass) dnsForwardFailure
 
 // handleDnsForwardFailure applies the decision table to one ForwardDNS
 // error: classify once, then count, retire, log, and report according to the
-// policy. This replaces the three per-helper filter copies that used to
-// drift apart (the short-buffer misclassification that retired forwarders
-// and reported dialers unavailable was exactly that drift).
+// policy, so those decisions cannot disagree.
 func (c *DnsController) handleDnsForwardFailure(upstream *dns.Upstream, dialArg *dialArgument, key dnsForwarderKey, entry *cachedDnsForwarder, err error) {
 	if err == nil {
 		return
@@ -258,10 +256,7 @@ func (c *DnsController) handleDnsForwardFailure(upstream *dns.Upstream, dialArg 
 // leg-agnostic: a DNS upstream failing over TCP and the same upstream failing
 // over UDP are the same service failing on the same path, so both legs'
 // outcomes are recorded against the DNS-UDP collections of the query's IP
-// version — the collections the DNS chooser consults. A TCP-leg dial argument
-// used to report through the traffic-failure path instead (threshold 50,
-// evidence-blind), which is exactly how an interleaved degradation held a
-// class for a whole production log.
+// version — the collections the DNS chooser consults.
 func dnsEvidenceNetworkType(dialArg *dialArgument) *dialer.NetworkType {
 	return &dialer.NetworkType{
 		L4Proto:         consts.L4ProtoStr_UDP,

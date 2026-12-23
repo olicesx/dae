@@ -911,9 +911,8 @@ func (d *Dialer) notifyPeriodicCheckResultByIndex(protoIdx int, proto consts.L4P
 // (maxConsecutiveFailures, sticky_cache.go). That threshold is per proxy
 // address and the counter is reset when it fires, so a dead proxy keeps
 // reaching this function on every later failure cycle while it stays dead.
-// Marking six collections unavailable on each of those cycles is what used to
-// print one "Marking dialer as unavailable..." line per cycle with no state
-// change behind it.
+// The guard prevents marking all six collections unavailable again on every
+// later cycle, which would log a transition that did not happen.
 func (d *Dialer) markUnavailableFromProxyFailure() {
 	// Use existing markUnavailable logic from connectivity_check.go.
 	// Shared proxy transport failures must fan out into all transport domains.

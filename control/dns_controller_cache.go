@@ -802,11 +802,8 @@ func (c *DnsController) putLRUScratch(entries []cacheEntry) {
 	c.lruScratchMu.Unlock()
 }
 
-// evictLRUIfFull evicts least recently used entries if cache size exceeds limit.
-// OPTIMIZATION: Uses heap selection algorithm (O(n + k log n)) instead of
-// full sort (O(n log n)) or insertion sort (O(n²)) for better performance
-// with large caches. For typical cache sizes (<1000), the overhead is negligible.
-// For large caches (>5000), this is 10-100x faster than insertion sort.
+// evictLRUIfFull evicts least recently used entries if cache size exceeds
+// limit. It uses heap selection (O(n + k log n)) instead of a full sort.
 func (c *DnsController) evictLRUIfFull(maxCacheSize int) {
 	if maxCacheSize <= 0 {
 		return

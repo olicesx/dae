@@ -6,6 +6,7 @@
 package control
 
 import (
+	stderrors "errors"
 	"net"
 	"strings"
 	"testing"
@@ -91,6 +92,36 @@ func TestUnusableClientAddrIsPacedButStillAnswered(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], "dropped=5") {
 		t.Fatalf("paced line %q does not carry the accumulated drop count", lines[1])
+	}
+}
+
+func TestHandleErrorIsPaced(t *testing.T) {
+	logger, out := newLogCapture(logrus.ErrorLevel)
+	h := &dnsHandler{log: logger}
+
+	const requests = 3
+	for range requests {
+		h.logHandleError(stderrors.New("upstream failed"))
+	}
+
+	lines := out.lines()
+	if len(lines) != 1 {
+		t.Fatalf("%d handling failures produced %d lines, want 1: %v", requests, len(lines), lines)
+	}
+	if got := h.handleErrAlert.observations.Load(); got != requests {
+		t.Fatalf("observed failures = %d, want %d: a paced report must still count every request", got, requests)
+	}
+
+	// Let the pace elapse: the next report covers the requests suppressed in
+	// the first window, so they are never lost.
+	rewindPace(&h.handleErrAlert, time.Now(), dnsListenerHandleErrLogInterval)
+	h.logHandleError(stderrors.New("upstream failed"))
+	lines = out.lines()
+	if len(lines) != 2 {
+		t.Fatalf("lines after the pace = %d, want 2: %v", len(lines), lines)
+	}
+	if !strings.Contains(lines[1], "observations=4") {
+		t.Fatalf("paced line %q does not carry the accumulated request count", lines[1])
 	}
 }
 

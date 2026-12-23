@@ -320,6 +320,12 @@ type dnsHandler struct {
 	// emitted line is the number of requests answered with SERVFAIL for this
 	// reason, and the per-request detail stays available at debug.
 	badClientAddrAlert pacedAlert
+
+	// handleErrAlert paces the per-request handling-failure report. An upstream
+	// outage fails every query, so an unpaced error is one line per request for
+	// as long as the outage lasts; each emitted line carries the number of
+	// requests that failed, and per-request detail stays available at debug.
+	handleErrAlert pacedAlert
 }
 
 // dnsListenerBadClientAddrLogInterval paces the unusable-client-address
@@ -327,6 +333,11 @@ type dnsHandler struct {
 // sends, so an unpaced report is one line per request for as long as the peer
 // keeps asking.
 const dnsListenerBadClientAddrLogInterval = 30 * time.Second
+
+// dnsListenerHandleErrLogInterval paces the request-handling failure report.
+// A failed upstream keeps failing every query, so the pace keeps the outage
+// visible without one error line per query.
+const dnsListenerHandleErrLogInterval = 30 * time.Second
 
 // answerUnusableClientAddr answers SERVFAIL for a request whose client address
 // could not be turned into an IP:port, and reports it once per pace instead of
@@ -354,6 +365,28 @@ func (h *dnsHandler) answerUnusableClientAddr(w dnsmessage.ResponseWriter, r *dn
 		m := new(dnsmessage.Msg)
 		m.SetRcode(r, dnsmessage.RcodeServerFailure)
 		_ = w.WriteMsg(m)
+	}
+}
+
+// logHandleError reports a request-handling failure. Timeouts stay at debug;
+// other failures are paced because an upstream outage fails every query, while
+// the emitted line carries the number of requests it covers and the per-request
+// detail stays available at debug.
+func (h *dnsHandler) logHandleError(err error) {
+	if h == nil || h.log == nil {
+		return
+	}
+	if isDNSTimeoutError(err) {
+		h.log.WithError(err).Debug("DNS request handling timed out")
+		return
+	}
+	if observations, emit := h.handleErrAlert.observe(time.Now(), dnsListenerHandleErrLogInterval); emit {
+		h.log.WithField("observations", observations).WithError(err).
+			Error("Failed to handle DNS request")
+		return
+	}
+	if h.log.IsLevelEnabled(logrus.DebugLevel) {
+		h.log.WithError(err).Debug("Failed to handle DNS request")
 	}
 }
 
@@ -516,11 +549,7 @@ func (h *dnsHandler) ServeDNS(w dnsmessage.ResponseWriter, r *dnsmessage.Msg) {
 			}
 			return
 		}
-		if isDNSTimeoutError(err) {
-			h.log.WithError(err).Debug("DNS request handling timed out")
-		} else {
-			h.log.WithError(err).Error("Failed to handle DNS request")
-		}
+		h.logHandleError(err)
 		// Send error response
 		m := new(dnsmessage.Msg)
 		m.SetRcode(r, dnsmessage.RcodeServerFailure)

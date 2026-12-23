@@ -15,7 +15,7 @@ require (
 	github.com/miekg/dns v1.1.72
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826
 	github.com/okzk/sdnotify v0.0.0-20240725214427-1c1fdd37c5ac
-	github.com/olicesx/quic-go v0.0.0-20261215115811-a6894d406f9a
+	github.com/olicesx/quic-go v0.0.0-20261223225701-3cbbbe713fe5
 	github.com/panjf2000/ants/v2 v2.11.5
 	github.com/safchain/ethtool v0.7.0
 	github.com/shirou/gopsutil/v4 v4.26.1
@@ -281,4 +281,4 @@ replace github.com/refraction-networking/utls => github.com/olicesx/utls v1.8.3-
 // dae's gather/steady relay path can trust it, while a partial frame under
 // shadowsocks, shadowsocks_2022, vmess, or framing-phase Vision no longer
 // appears readable.
-replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-udp-hot-path.0.20261223152708-70e34a2ac0b1
+replace github.com/daeuniverse/outbound => github.com/olicesx/outbound v0.0.0-20261223230816-78b846549b4a

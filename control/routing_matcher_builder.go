@@ -945,11 +945,10 @@ func buildRoutingKernspaceForSlot(
 				}
 
 				// LpmArrayMap.Update is safe to call concurrently:
-				// cilium/ebpf Map.Update has no internal shared mutable state
-				// (map.go:280-291, all fields immutable after NewMap), and
-				// each goroutine writes a distinct local LPM index from the ring
-				// allocator within this slot. The syscall itself is serialized by
-				// the kernel.
+				// cilium/ebpf Map.Update keeps no shared mutable state (all
+				// Map fields are fixed after NewMap), and each goroutine writes
+				// a distinct local LPM index from the ring allocator within this
+				// slot. The syscall itself is serialized by the kernel.
 				// mu below only guards the firstErr aggregation.
 				mapIndex := slotBase + r.lpmIndex
 				mapErr = bpf.LpmArrayMap.Update(mapIndex, m, ebpf.UpdateAny)

@@ -14,11 +14,8 @@ import (
 	dnsmessage "github.com/miekg/dns"
 )
 
-// Approximate TTL refresh threshold in seconds.
-// Pre-packed response is refreshed when TTL difference exceeds this value.
-// This balances between performance (avoiding frequent repack) and TTL accuracy.
-// NOTE: Increased from 5 to 15 to reduce memory allocation frequency under high load
-// while maintaining acceptable TTL accuracy (15s variance is negligible for DNS caching).
+// ttlRefreshThresholdSeconds is how stale a pre-packed response's TTL may be
+// before it is repacked. It trades repack frequency against TTL accuracy.
 const ttlRefreshThresholdSeconds = 15
 
 // BPF update configuration
@@ -401,13 +398,10 @@ func (c *DnsCache) prepackResponseWithTTL(qname string, qtype uint16, ttl uint32
 	return nil
 }
 
-// GetPackedResponseWithApproximateTTL returns pre-packed response with approximate TTL.
-// OPTIMIZED: Uses Copy-on-Write with atomic.Pointer for lock-free reads.
-// Fast path: returns cached pre-packed response if TTL difference is within threshold.
-// Slow path: refreshes pre-packed response if TTL has changed significantly.
-// THREAD-SAFE: Lock-free reads + atomic updates. No mutex contention.
-// PERFORMANCE: Eliminates deep copy + Pack() bottleneck. 10-100x faster for cache hits.
-// NOTE: Only returns fresh (unexpired) responses. For stale responses, use GetStaleResponse.
+// GetPackedResponseWithApproximateTTL returns the pre-packed response when its
+// TTL is within ttlRefreshThresholdSeconds of now, refreshing the packed form
+// first otherwise. Reads are lock-free via an atomic pointer. Only fresh
+// (unexpired) responses are returned; use GetStaleResponse for the stale window.
 func (c *DnsCache) GetPackedResponseWithApproximateTTL(qname string, qtype uint16, now time.Time) []byte {
 	nowNano := now.UnixNano()
 	deadlineNano := c.deadlineNano.Load()

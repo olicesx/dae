@@ -275,11 +275,6 @@ func (n *AhocorasickSlimtrie) matchDomainBitmapUncached(domain string) (bitmap [
 	bitmap = make([]uint32, N)
 	// Domain should consist of 'a'-'z' and '.' and '-'
 	// NOTE: DO NOT VERIFY THE DOMAIN TO MATCH: https://github.com/daeuniverse/dae/issues/528
-	// for _, b := range []byte(domain) {
-	// 	if !ahocorasick.IsValidChar(b) {
-	// 		return bitmap
-	// 	}
-	// }
 	// "^" and "$" are the anchors of the stored patterns and never part of a
 	// name. A query carrying one would forge them: x^example.com matched
 	// full:example.com. Such a name skips the anchored matchers; every other

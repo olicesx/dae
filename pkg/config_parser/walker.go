@@ -134,10 +134,6 @@ func (w *Walker) ReportError(ctx any, errorType ErrorType, target ...string) {
 }
 
 func (w *Walker) declarationFunctionVerifier(function *Function, ctx any) bool {
-	// if function.Not {
-	// 	w.ReportError(ctx, ErrorType_Unsupported, "Not operator in param declaration")
-	// 	return false
-	// }
 	return true
 }
 
@@ -168,7 +164,7 @@ func (w *Walker) parseDeclaration(ctx dae_config.IDeclarationContext) *Param {
 		parser.Parse(valueCtx)
 		param = &Param{
 			Key: key,
-			Val: strings.Join(parser.literals, ","), // TODO: Do we just check grammar and trim spaces and put it back?
+			Val: strings.Join(parser.literals, ","),
 		}
 	case *dae_config.FunctionPrototypeExpressionContext:
 		andFunctions := w.parseFunctionPrototypeExpression(valueCtx, w.declarationFunctionVerifier)
@@ -236,7 +232,6 @@ func (w *Walker) parseRoutingRule(ctx dae_config.IRoutingRuleContext) *RoutingRu
 		w.ReportError(ctx, ErrorType_Unsupported, "bad routing rule expression")
 		return nil
 	}
-	// logrus.Debugln(ctx.GetText(), children)
 	functionList, ok := children[0].(*dae_config.FunctionPrototypeExpressionContext)
 	if !ok {
 		w.ReportError(ctx, ErrorType_Unsupported, "not *FunctionPrototypeExpressionContext: "+ctx.GetText())

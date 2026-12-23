@@ -1002,12 +1002,11 @@ func (c *DnsController) startDnsCacheJanitor() {
 	}()
 }
 
-// LookupDnsRespCache_ will modify the msg in place.
-
-// OPTIMIZED: Uses pre-packed response with approximate TTL for near-zero latency.
-// TTL is refreshed when difference exceeds ttlRefreshThresholdSeconds (15 seconds by default).
-// OPTIMISTIC CACHE (RFC 8767): Returns stale response while background refresh is in progress.
-// Falls back to an owned in-place TTL-aware pack if pre-packed response is not available.
+// LookupDnsRespCache_ returns a packed response, preferring the pre-packed form
+// with an approximate TTL that is refreshed once the difference exceeds
+// ttlRefreshThresholdSeconds. Optimistic caching (RFC 8767) may return a stale
+// response while a refresh is in flight. Only the in-place fallback rewrites
+// msg.
 func (c *DnsController) LookupDnsRespCache_(msg *dnsmessage.Msg, cacheKey string, ignoreFixedTtl bool) (resp []byte, needRefresh bool) {
 	c.requireStore()
 	// Load cache directly without expiry check (to support optimistic cache)
@@ -1245,13 +1244,10 @@ func (c *DnsController) normalizeAndCacheDnsResponse(msg *dnsmessage.Msg, respon
 		// on 32-bit platforms.
 		minRealRecordTtl(msg), dnsMaxCacheableTtl)
 
-	// Answers are forwarded with their real TTL, both on the first response and
-	// on a cache hit (where it is the remaining lifetime). dae used to rewrite
-	// A/AAAA TTLs to zero to keep resolvers from caching, but that made the
-	// answer a client saw depend on whether the entry happened to be cached:
-	// the first response carried 0 and every later one the remaining lifetime.
-	// Freshness of dae-managed address answers is tracked by the entry deadline
-	// and the stale window, not by suppressing downstream caching.
+	// Answers are forwarded with their real remaining TTL, both on the first
+	// response and on a cache hit: freshness of dae-managed address answers is
+	// tracked by the entry deadline and the stale window, not by suppressing
+	// downstream caching.
 
 	// Update DnsCache.
 	return c.updateDnsCache(msg, responseCacheKey, ttl, &q, source)

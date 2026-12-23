@@ -119,7 +119,7 @@ type dnsControllerStore struct {
 	// the owning controller and its reload facades, which must share one pace
 	// and one count.
 	dnsCacheStoreFailureAlert pacedAlert
-	dnsKnowledge              sync.Map // map[string]int64 (base cache key -> original deadline unix nano)
+	dnsKnowledge              sync.Map // map[string]dnsKnowledgeEntry (base cache key -> deadline, cache count)
 	dnsKnowledgeMu            sync.Mutex
 	// runtimeState owns the complete immutable runtime and behavior snapshot so
 	// one load cannot combine fields from different reload generations.

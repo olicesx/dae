@@ -75,7 +75,7 @@ func New(dns *config.Dns, opt *NewOption) (s *Dns, err error) {
 			ResolveIp46: opt.UpstreamHostResolver,
 			FinishInitCallback: func(i int) func(raw *url.URL, upstream *Upstream) (err error) {
 				return func(raw *url.URL, upstream *Upstream) (err error) {
-					if opt.UpstreamReadyCallback != nil { // Redundant comparison 'opt != nil' removed
+					if opt.UpstreamReadyCallback != nil {
 						if err = opt.UpstreamReadyCallback(upstream); err != nil {
 							return err
 						}

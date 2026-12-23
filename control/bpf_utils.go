@@ -43,7 +43,6 @@ import (
 // - bpfRoutingResult (struct routing_result) - userspace routing metadata
 // - _bpfLpmKey (struct lpm_key) - contains bpf_lpm_trie_key (kernel BPF type)
 //
-// Note: _bpfTuples was removed as it was unused in the codebase.
 // Note: BPF LPM Trie requires the exact bpf_lpm_trie_key structure for
 // kernel type recognition. Flattening breaks BPF map operations.
 //
@@ -356,15 +355,13 @@ const (
 	defaultConnStateMapMaxEntries = 65536
 	// defaultRedirectTrackMapMaxEntries mirrors MAX_REDIRECT_TRACK_NUM in
 	// kern/tproxy.c and is cross-checked against the compiled map capacity by
-	// tuneRedirectTrackMap. Sizing follows the measured cost model: a
-	// BPF_F_NO_PREALLOC hash is charged max_entries * 16 B for the bucket
-	// array at load time regardless of use (live entries add ~145 B each), so
-	// the old "cost is dominated by live entries" rationale from the D4
-	// report only holds for small capacities. A 2026-10-07 resident-memory
-	// audit on a home gateway measured ~63 live redirect_track entries and a
-	// 1 MiB bucket floor at 65536 slots; 16384 keeps 250x headroom while
-	// freeing most of that floor. Map-full degrades to the slow path and is
-	// counted in bpf_stats_map for userspace overflow reporting.
+	// tuneRedirectTrackMap. A BPF_F_NO_PREALLOC hash is charged max_entries*16 B
+	// for its bucket array at load time regardless of use (live entries add
+	// ~145 B each), so the cost floor follows the capacity, not occupancy.
+	// 16384 keeps ample headroom over the live entries seen in practice while
+	// avoiding the 1 MiB bucket floor of 65536 slots. Map-full degrades to the
+	// slow path and is counted in bpf_stats_map for userspace overflow
+	// reporting.
 	defaultRedirectTrackMapMaxEntries = 16384
 )
 

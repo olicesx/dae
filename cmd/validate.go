@@ -52,11 +52,10 @@ var (
 				fmt.Println(err)
 				os.Exit(1)
 			}
-			// The main routing block above is only half of what the run path
-			// validates: the DNS request/response routing has its own parser
-			// chain (component/dns), and a typo there used to exit 0 here while
-			// `dae run` refused to start. Same chain, no second copy of the
-			// checks - see dns.ValidateRouting.
+			// The routing block above is only half of what the run path
+			// validates: DNS request/response routing has its own parser chain
+			// (component/dns). Reusing the same chain keeps validate and run
+			// identical - see dns.ValidateRouting.
 			if err := dns.ValidateRouting(log, &conf.Dns, []string{filepath.Dir(cfgFile)}); err != nil {
 				fmt.Println(err)
 				os.Exit(1)
@@ -65,8 +64,7 @@ var (
 			// block owns: control.ParseFixedDomainTtl runs inside
 			// NewControlPlane and aborts the whole control plane on a bad
 			// entry, so 'name:' (empty TTL), a missing ':' or a non-numeric
-			// TTL used to exit 0 here and then refuse to start the daemon -
-			// the same shape of bug the DNS routing dry-run above fixes.
+			// TTL must fail here too.
 			if err := validateFixedDomainTtl(conf); err != nil {
 				fmt.Println(err)
 				os.Exit(1)
@@ -138,8 +136,8 @@ func validateRoutingRules(log *logrus.Logger, conf *config.Config, externGeoData
 	}
 
 	// The run-built parser registry is reused verbatim, so a routing function
-	// added to the run path is validated here too; the mirror that used to live
-	// in this file drifted silently by construction.
+	// added to the run path is validated here too. A hand-copied mirror drifts
+	// silently.
 	err = program.Lower(log, func(b *routing.RulesBuilder) {
 		control.RegisterRoutingProgramParsers(b, resolveOutbound)
 	}, func(fallback config.FunctionOrString) error {
@@ -159,11 +157,11 @@ func validateRoutingRules(log *logrus.Logger, conf *config.Config, externGeoData
 	return nil
 }
 
-// validateFixedDomainTtl is the dry-run of the dns.fixed_domain_ttl parsing
-// that only the run path used to perform. control.ParseFixedDomainTtl is
-// reused verbatim - the same way control.RegisterRoutingProgramParsers is
-// above - so validate and run cannot drift apart: anything accepted here must
-// still build a control plane there.
+// validateFixedDomainTtl dry-runs the dns.fixed_domain_ttl parsing that
+// NewControlPlane performs. control.ParseFixedDomainTtl is reused verbatim -
+// the same way control.RegisterRoutingProgramParsers is above - so validate
+// and run cannot drift apart: anything accepted here must still build a
+// control plane there.
 func validateFixedDomainTtl(conf *config.Config) error {
 	if conf == nil {
 		return fmt.Errorf("nil config")

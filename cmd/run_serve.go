@@ -81,7 +81,7 @@ func retireControlPlaneConnections(
 	// Retirement is two-stage: either abort everything when explicitly
 	// requested, or drain and then abort only the generation-owned pending
 	// work. Established connections are never aborted on a drain path: the
-	// successor generation is already serving those flows (see b7fb496d).
+	// successor generation is already serving those flows.
 	switch {
 	case abort:
 		log.Warnln("[Reload] Abort requested; aborting stale connections immediately")

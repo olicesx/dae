@@ -696,9 +696,8 @@ func probeNodeAddressForFamily(ctx context.Context, d *dialer.Dialer, ipVersion 
 
 // probeAddressForFamily resolves a check destination to the requested address
 // family. A literal address of the other family is rejected instead of being
-// dialled, and a hostname is resolved through the matching family resolver.
-// The http and dns probes used to dial whatever the platform resolver returned,
-// so an ipv6 probe could pass by reaching an IPv4 listener.
+// dialled, and a hostname is resolved through the matching family resolver; a
+// probe must not pass by reaching a listener of the other family.
 func probeAddressForFamily(ctx context.Context, address, ipVersion string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {

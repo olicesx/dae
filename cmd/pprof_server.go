@@ -18,9 +18,8 @@ import (
 // startPprofServer serves net/http/pprof on the loopback interface.
 //
 // The listener is created before the serving goroutine starts so a bind
-// failure reaches the caller. Both the startup path and the reload path used
-// to hide that error inside a bare goroutine, which made a pprof_port that
-// never came up indistinguishable from one that was never configured.
+// failure reaches the caller instead of making a pprof_port that never came
+// up indistinguishable from one that was never configured.
 //
 // The returned server is served on an already-bound listener, so the goroutine
 // only ever observes a shutdown or an accept failure; capturing the concrete

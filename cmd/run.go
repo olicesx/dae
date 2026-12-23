@@ -458,6 +458,12 @@ func Run(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) (e
 	reportServeExit := serveExits.report
 
 	go func() {
+		// Capture the generation this goroutine serves. w.c and w.listener are
+		// replaced when a reload publishes, while this goroutine keeps serving
+		// the old plane until Serve returns; reading the fields at return time
+		// would both race with the publish and attribute the exit to the new
+		// generation.
+		plane, listener, log := w.c, w.listener, w.log
 		readyChan := make(chan bool, 1)
 		go func() {
 			if <-readyChan {
@@ -468,7 +474,7 @@ func Run(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) (e
 				rtStatus.setState(runtimeStateRunning)
 				_ = setRunSignalProgress(consts.ReloadDone, "")
 			} else {
-				w.log.Warn("Initialization failed; not signaling readiness to supervisor")
+				log.Warn("Initialization failed; not signaling readiness to supervisor")
 			}
 		}()
 		defer func() {
@@ -478,14 +484,14 @@ func Run(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) (e
 			}
 		}()
 		if runErr := withDaeNetnsRequiredFunc("serve in dae netns", func() error {
-			if serveErr := serveControlPlaneFunc(w.c, readyChan, w.listener); serveErr != nil {
-				w.log.Errorln("Serve:", serveErr)
+			if serveErr := serveControlPlaneFunc(plane, readyChan, listener); serveErr != nil {
+				log.Errorln("Serve:", serveErr)
 				return serveErr
 			}
 			return nil
 		}); runErr != nil {
-			w.log.Errorln("GetDaeNetns.With:", runErr)
-			reportServeExit(w.c, runErr)
+			log.Errorln("GetDaeNetns.With:", runErr)
+			reportServeExit(plane, runErr)
 		}
 		notifyRunStateChange(runStateChanges)
 	}()

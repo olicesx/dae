@@ -686,11 +686,19 @@ type CheckOption struct {
 func (d *Dialer) ActivateCheck() {
 	d.tickerMu.Lock()
 	defer d.tickerMu.Unlock()
-	if d.DisableCheck || d.checkActivated {
+	if d.DisableCheck {
+		return
+	}
+	if d.checkActivated {
+		// The checker is already running. Record the request so it cannot
+		// exit between its unused check and its deferred cleanup and leave
+		// this dialer without a checker.
+		d.checkRequested = true
 		return
 	}
 	d.checkActivated = true
-	go d.aliveBackground()
+	d.checkGeneration++
+	go d.aliveBackground(d.checkGeneration)
 }
 
 // Global connectivity check worker pool
@@ -976,7 +984,7 @@ func (d *Dialer) checkOptions() []*CheckOption {
 	return CheckOpts
 }
 
-func (d *Dialer) aliveBackground() {
+func (d *Dialer) aliveBackground(generation uint64) {
 	cycle := d.effectiveCheckInterval()
 	CheckOpts := d.checkOptions()
 
@@ -1038,7 +1046,10 @@ func (d *Dialer) aliveBackground() {
 			d.ticker.Stop()
 			d.ticker = nil
 		}
-		d.checkActivated = false
+		if d.checkGeneration == generation {
+			d.checkActivated = false
+			d.checkRequested = false
+		}
 		d.tickerMu.Unlock()
 		releaseConnectivityCheckDialer()
 		d.Log.WithField("dialer", d.Property().Name).
@@ -1051,8 +1062,20 @@ func (d *Dialer) aliveBackground() {
 	isFirstCheck := true
 
 	for {
-		// Check if the dialer is still useful. If not, exit the goroutine.
+		// Check if the dialer is still useful. If not, exit the goroutine,
+		// but first consume any wakeup that arrived while this checker was
+		// still marked active; otherwise that wakeup would be lost.
 		if checkUnused() {
+			d.tickerMu.Lock()
+			if d.checkGeneration == generation && d.checkRequested {
+				d.checkRequested = false
+				d.tickerMu.Unlock()
+				continue
+			}
+			if d.checkGeneration == generation {
+				d.checkActivated = false
+			}
+			d.tickerMu.Unlock()
 			return
 		}
 

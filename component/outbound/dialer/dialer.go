@@ -105,7 +105,15 @@ type Dialer struct {
 	// dialer.
 	checkIntervalClampOnce sync.Once
 
-	checkActivated bool
+	// checkActivated, checkRequested and checkGeneration are guarded by
+	// tickerMu. checkRequested records an ActivateCheck call that arrived
+	// while a checker was already running; the checker consumes it before it
+	// may exit, so a dialer that becomes used again during the exit window
+	// cannot lose its only wakeup. checkGeneration keeps an old goroutine's
+	// deferred cleanup from clearing a newer goroutine's activated flag.
+	checkActivated  bool
+	checkRequested  bool
+	checkGeneration uint64
 
 	httpClients  map[string]*http.Client
 	httpClientMu sync.Mutex
@@ -706,21 +714,22 @@ func (d *Dialer) IncrementCheckCycle() {
 }
 
 // NotifyHealthCheckResult notifies about health check results.
-// On success: clears failed QUIC DCID cache, resets proxy IP failure counter, and triggers recovery detection if revival.
-// On failure: tracks consecutive failures and trims stability counter.
+// On success: resets the proxy IP failure counter and, only on a true revival,
+// clears the failed QUIC DCID cache and triggers recovery detection.
+// On failure: tracks consecutive failures and trims the stability counter.
 func (d *Dialer) NotifyHealthCheckResult(typ *NetworkType, success bool, isRevival bool) {
 	if success {
 		// Reset proxy IP failure counter on success
 		if d.property.Address != "" {
 			recordProxySuccess(d.property.Address)
 		}
-		// Clear failed QUIC DCID cache
-		notifyQuicDcidCacheClearImpl.Load().(func())()
-
-		// Trigger recovery detection with exponential backoff ONLY on TRUE transition from Dead to Alive
-		// isRevival parameter comes from markAvailable and currently includes isResuscitation.
-		// We no longer trigger detection for emergency probes on already-healthy nodes.
+		// The failed-QUIC-DCID cache is global and keyed by DCID. A periodic
+		// success of one dialer says nothing about other dialers' QUIC paths;
+		// clearing it on every success erased their failure backoff. Entries
+		// expire on their own and are cleared on reload, so only a true
+		// dead-to-alive revival needs the global reset.
 		if isRevival {
+			notifyQuicDcidCacheClearImpl.Load().(func())()
 			d.triggerRecoveryDetection(typ)
 		}
 	} else {

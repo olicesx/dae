@@ -36,9 +36,9 @@ func IsLikelyQuicInitialPacket(buf []byte) bool {
 	}
 	protectedFlag := buf[0]
 
-	// Gate masks only bit0 (header form); sniffQuicBlock below also includes
-	// the Reserved bit in its mask — behaviorally identical for byte 0 today,
-	// kept loose so a future flag widening fails closed here.
+	// Gate masks only bit0 (header form) and the long-packet type bits; the
+	// Reserved bits are deliberately not checked, for the same liberal
+	// acceptance as sniffQuicBlock below.
 	if ((protectedFlag >> QuicFlag_HeaderForm) & 0b1) != QuicFlag_HeaderForm_LongHeader {
 		return false
 	}

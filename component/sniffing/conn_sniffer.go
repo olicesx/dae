@@ -64,11 +64,10 @@ func (s *ConnSniffer) TakeRelayPrefix() []byte {
 	// Relay runs strictly after sniffing completed synchronously in
 	// handleConn, so dataReady is normally already closed here and the
 	// receive below returns immediately. If it is NOT closed (abnormal
-	// sniff state), waiting would block the relay direction forever and
-	// leak the whole relayCore (observed: 522 leaked relayCores after a
-	// reconnect storm, ~2k goroutines). Skip the wait, log the abnormal
-	// state once for root-cause diagnostics, and let relay proceed with
-	// whatever is already buffered.
+	// sniff state), waiting would block the relay direction forever and leak
+	// the whole relayCore. Skip the wait, log the abnormal state once for
+	// root-cause diagnostics, and let relay proceed with whatever is already
+	// buffered.
 	select {
 	case <-s.dataReady:
 	default:

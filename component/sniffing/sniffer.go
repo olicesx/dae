@@ -63,11 +63,16 @@ type Sniffer struct {
 	sniffedProto SniffProtocol
 	buf          *bytes.Buffer
 	readMu       sync.RWMutex
-	ctxOnce      sync.Once
-	closeMu      sync.Once
-	ctx          context.Context
-	cancel       func()
-	deadline     time.Time
+	// readers counts Read calls that have started but not returned. Close
+	// consults it before recycling the struct: a Read blocked on dataReady is
+	// woken by Close and only later takes readMu, so recycling right away
+	// would let reset() attach another connection's buffer before it looks.
+	readers  atomic.Int32
+	ctxOnce  sync.Once
+	closeMu  sync.Once
+	ctx      context.Context
+	cancel   func()
+	deadline time.Time
 
 	// Packet
 	data           [][]byte
@@ -237,9 +242,8 @@ func (s *Sniffer) readStreamOnceAsync() error {
 	}
 	ch := s.readResultCh
 
-	// Single reader goroutine. Inlining the former outer goroutine removes one
-	// closure allocation per call; the read semantics (order, timeout, error
-	// propagation) are preserved exactly.
+	// Single reader goroutine; the caller observes order, timeout and error
+	// propagation through ch.
 	go func() {
 		n, err := s.buf.ReadFromOnce(s.r)
 		ch <- readResult{n, err}
@@ -464,6 +468,11 @@ func (s *Sniffer) RelayPassThrough() bool {
 }
 
 func (s *Sniffer) Read(p []byte) (n int, err error) {
+	// Count this call before it can block: Close must not recycle the struct
+	// while a reader it wakes may still acquire readMu.
+	s.readers.Add(1)
+	defer s.readers.Add(-1)
+
 	<-s.dataReady
 
 	s.readMu.Lock()
@@ -550,11 +559,13 @@ func (s *Sniffer) Close() (err error) {
 		quicutils.ReleaseCryptoFrameOffsets(s.quicCryptos)
 		s.quicCryptos = nil
 		s.readMu.Unlock()
-		// Recycle the struct only when no async reader goroutine is lingering.
-		// A lingering reader (timeout path with no deadline support) holds a
-		// reference to the pooled bytes.Buffer and could corrupt it after reuse;
-		// such sniffers are dropped and left for GC instead.
-		if !s.readerLingering {
+		// Recycle the struct only when no async reader goroutine is lingering
+		// and no Read call is in flight. A lingering reader (timeout path with
+		// no deadline support) holds a reference to the pooled bytes.Buffer and
+		// could corrupt it after reuse; a Read blocked on dataReady is woken by
+		// this Close and would otherwise find another connection's reset buffer
+		// after reuse. Such sniffers are dropped and left for GC instead.
+		if !s.readerLingering && s.readers.Load() == 0 {
 			snifferPool.Put(s)
 		}
 	})

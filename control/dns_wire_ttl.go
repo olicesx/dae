@@ -45,8 +45,10 @@ func skipDnsWireName(msg []byte, off int) int {
 	if off < 0 || off >= len(msg) {
 		return -1
 	}
-	// Track visited pointer targets so pointer loops terminate.
-	visited := make(map[int]struct{})
+	// Track visited pointer targets so pointer loops terminate. Allocate only
+	// when a pointer is actually seen: most names have none and this is called
+	// on the cache-hit path, where every allocation for a packed response counts.
+	var visited map[int]struct{}
 	for {
 		if off >= len(msg) {
 			return -1
@@ -63,6 +65,9 @@ func skipDnsWireName(msg []byte, off int) int {
 				return -1
 			}
 			target := int(b&0x3f)<<8 | int(msg[off+1])
+			if visited == nil {
+				visited = make(map[int]struct{})
+			}
 			if _, seen := visited[target]; seen {
 				return -1
 			}

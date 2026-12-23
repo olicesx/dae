@@ -929,8 +929,8 @@ func (d *Dialer) checkOptions() []*CheckOption {
 		// TCP DNS legs. dns.upstream entries may carry the tcp scheme
 		// ("tcp://8.8.8.8:53", and tcp+udp's TCP fallback), and desc.go states
 		// that udp_check_dns "also be used to check TCP DNS connectivity of
-		// nodes" in that case -- but only the UDP legs were ever registered, so
-		// such an upstream could fail forever while every probe stayed green.
+		// nodes" in that case. Without these legs such an upstream could fail
+		// forever while every probe stayed green.
 		//
 		// What they test is udp_check_dns' host over TCP, not the configured
 		// dns.upstream: CheckDnsOption is parsed from udp_check_dns and the
@@ -1087,9 +1087,9 @@ func (d *Dialer) aliveBackground() {
 
 		var wg sync.WaitGroup
 		d.submitCheckTasks(workerPool, &wg, opts, checkFamily != "", cycleRes)
-		// Per-cycle waiter goroutine evaluated (round 11) and kept: it runs
-		// microseconds per interval across all dialers; alternatives either
-		// spin or complicate submit/failure accounting.
+		// Per-cycle waiter goroutine: it runs microseconds per interval across
+		// all dialers; alternatives either spin or complicate submit/failure
+		// accounting.
 		waitDone := make(chan struct{})
 		go func() {
 			wg.Wait()

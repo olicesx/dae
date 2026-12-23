@@ -639,8 +639,7 @@ func aliveEntryLess(cand, cur aliveEntry) bool {
 // it damps probe jitter; two unmeasured dialers compare their configured keys
 // plainly (no tolerance), because add_latency is an exact weight rather than a
 // jittery measurement, and hysteresis there would reject a strictly better
-// configured peer — the asymmetry the incumbent-refresh path used to expose
-// when calcMinLatency applied tolerance but a direct notification did not.
+// configured peer.
 // Callers must hold a.mu.
 func (a *AliveDialerSet) takeOverLocked(cand, cur aliveEntry) bool {
 	if cand.hasLatency != cur.hasLatency || !cand.hasLatency {

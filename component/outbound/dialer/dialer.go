@@ -252,12 +252,9 @@ type Property struct {
 }
 
 const (
-	// Recovery detection exponential backoff constants
-	// minRecoveryBackoff is the initial backoff duration for recovery confirmation
+	// minRecoveryBackoff is the initial backoff duration for recovery confirmation.
 	minRecoveryBackoff = 10 * time.Second
-	// maxRecoveryBackoff is the maximum backoff duration (should be < health check interval)
-	// This prevents infinite amplification with periodic health checks
-	// backoffMultiplier is the factor to increase backoff duration after each level
+	// backoffMultiplier is the factor to increase backoff duration after each level.
 	backoffMultiplier = 2
 )
 
@@ -528,8 +525,8 @@ type dialerRecoveryState struct {
 	// Backoff duration = minBackoff * (2 ^ level), capped at maxBackoff
 	backoffLevel int
 
-	// stableSuccessCount is the number of consecutive stable periodic checks
-	// When this reaches 6, backoffLevel is decremented.
+	// stableSuccessCount is the number of consecutive stable periodic checks;
+	// when it reaches 2, backoffLevel is decremented.
 	stableSuccessCount int
 
 	// maxBackoff is the maximum backoff duration, calculated based on check interval
@@ -746,7 +743,7 @@ func (d *Dialer) NotifyHealthCheckResult(typ *NetworkType, success bool, isReviv
 				}
 			} else if recordProxyFailure(d.property.Address) {
 				// Threshold reached - immediately mark dialer as unavailable
-				// This bypasses the 30-second health check cycle for faster failover
+				// instead of waiting for a health check cycle, for faster failover.
 				d.markUnavailableFromProxyFailure()
 			}
 		}
@@ -1058,8 +1055,9 @@ func (d *Dialer) GetHttpClient(idx int, ip netip.Addr, soMark uint32, mptcp bool
 			// or unresponsive proxy server does not indefinitely delay the
 			// latency measurement for this probe target.
 			TLSHandshakeTimeout: 10 * time.Second,
-			// IdleConnTimeout and ResponseHeaderTimeout are per-connection knobs
-			// that prevent resource leaks on idle or stalled connections.
+			// IdleConnTimeout bounds pooled connections that finished a probe.
+			// ResponseHeaderTimeout is a safety net longer than the probe's own
+			// 10s timeout, so a coherent response is what normally ends a probe.
 			IdleConnTimeout:       90 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,
 			// Allow a small pool of persistent connections per probe IP so that

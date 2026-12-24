@@ -26,7 +26,7 @@ func TestCloseDoesNotRecycleSnifferWithInFlightReader(t *testing.T) {
 	}
 
 	next := NewPacketSniffer([]byte("next-connection"), time.Second)
-	defer next.Close()
+	t.Cleanup(func() { _ = next.Close() })
 	if next == s {
 		t.Fatal("Close returned a sniffer with an in-flight Read to the pool")
 	}
